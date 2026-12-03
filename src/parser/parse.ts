@@ -1,0 +1,420 @@
+import {
+  ACCOUNT_WORDS,
+  CATEGORY_WORDS,
+  CURRENCY_WORDS,
+  FROM_MARKERS,
+  GU_ROMAN_VERBS,
+  GU_SUFFIXES,
+  INCOME_CATEGORIES,
+  MONTHS,
+  MULTIPLIERS,
+  NOT_NAMES,
+  SUBJECT_MARKERS,
+  TO_MARKERS,
+  WORDS,
+} from './lexicon'
+
+export type DraftType = 'expense' | 'income' | 'transfer' | 'lend' | 'borrow' | 'repay_in' | 'repay_out'
+export type Lang = 'en' | 'hi' | 'gu'
+
+export interface AccountHint {
+  subtype?: 'cash' | 'upi' | 'card' | 'bank'
+  /** Name of one of the user's accounts, when the sentence names it. */
+  name?: string
+}
+
+export interface Draft {
+  type?: DraftType
+  /** Minor units (paise). */
+  amount: number
+  date: string
+  category?: string
+  person?: string
+  account?: AccountHint
+  from?: AccountHint
+  to?: AccountHint
+  memo: string
+}
+
+export type AskReason = 'loan_or_payment' | 'what_type' | 'received_from_person'
+
+export type Period = 'today' | 'week' | 'month' | 'last_month' | 'year'
+export type Query =
+  | { q: 'spend'; period: Period; category?: string }
+  | { q: 'income'; period: Period }
+  | { q: 'owes_me' }
+  | { q: 'i_owe' }
+  | { q: 'person'; name: string }
+  | { q: 'balance' }
+
+export type ParseResult =
+  | { kind: 'txns'; lang: Lang; drafts: Draft[]; ask?: { reason: AskReason; options: DraftType[] } }
+  | { kind: 'undo'; lang: Lang }
+  | { kind: 'edit_amount'; lang: Lang; amount: number }
+  | { kind: 'query'; lang: Lang; query: Query }
+  | { kind: 'unknown'; lang: Lang }
+
+export interface ParseContext {
+  /** ISO date YYYY-MM-DD */
+  today: string
+  people: { name: string; aliases: string[]; receivable: number; payable: number }[]
+  accounts: { name: string; subtype?: string }[]
+}
+
+// ---------------------------------------------------------------- helpers
+
+const DEVANAGARI_DIGITS = '०१२३४५६७८९'
+const GUJARATI_DIGITS = '૦૧૨૩૪૫૬૭૮૯'
+
+export function detectLang(text: string): Lang {
+  if (/[઀-૿]/u.test(text)) return 'gu'
+  if (/[ऀ-ॿ]/u.test(text)) return 'hi'
+  return 'en'
+}
+
+function normalise(text: string): string {
+  let s = text
+  for (let i = 0; i < 10; i++) {
+    s = s.replaceAll(DEVANAGARI_DIGITS[i], String(i)).replaceAll(GUJARATI_DIGITS[i], String(i))
+  }
+  s = s.replace(/(\d),(?=\d)/g, '$1') // 2,000 -> 2000 ; 1,00,000 -> 100000
+  s = s.replaceAll('₹', ' ₹ ')
+  s = s.replace(/(\d)([^\d\s.,/])/gu, '$1 $2').replace(/([^\d\s.,/₹])(\d)/gu, '$1 $2')
+  return s.trim()
+}
+
+function tokenize(s: string): string[] {
+  const raw = s.split(/[\s,;:!?()"“”]+/u).filter(Boolean)
+  const out: string[] = []
+  for (let t of raw) {
+    if (!/^\d+\.\d+$/.test(t)) t = t.replace(/\.+$/, '')
+    if (!t) continue
+    // Gujarati joins postpositions to the name: રમેશને -> રમેશ ને
+    const suf = /[઀-૿]/u.test(t) ? GU_SUFFIXES.find((x) => t.endsWith(x) && t.length > x.length + 1) : undefined
+    if (suf && !isKeyword(t.toLowerCase())) out.push(t.slice(0, -suf.length), suf)
+    else out.push(t)
+  }
+  return out
+}
+
+const KEYWORDS = new Set<string>()
+for (const list of [...Object.values(WORDS), ...Object.values(CATEGORY_WORDS), ...Object.values(ACCOUNT_WORDS), CURRENCY_WORDS])
+  for (const phrase of list) for (const w of phrase.split(' ')) KEYWORDS.add(w)
+for (const k of Object.keys(MULTIPLIERS)) KEYWORDS.add(k)
+for (const k of Object.keys(MONTHS)) KEYWORDS.add(k)
+for (const k of [...TO_MARKERS, ...FROM_MARKERS, ...SUBJECT_MARKERS, 'to', 'from', 'into', 'back', 'me', 'mein', 'में', 'માં', 'on', 'for', 'loan'])
+  KEYWORDS.add(k)
+
+function isKeyword(w: string) {
+  return KEYWORDS.has(w) || NOT_NAMES.has(w)
+}
+
+/** Index of the first occurrence of a phrase in the token list, or -1. */
+function find(low: string[], phrase: string): number {
+  const p = phrase.split(' ')
+  outer: for (let i = 0; i + p.length <= low.length; i++) {
+    for (let j = 0; j < p.length; j++) if (low[i + j] !== p[j]) continue outer
+    return i
+  }
+  return -1
+}
+
+function findAny(low: string[], phrases: string[]): number {
+  let best = -1
+  for (const ph of phrases) {
+    const i = find(low, ph)
+    if (i >= 0 && (best < 0 || i < best)) best = i
+  }
+  return best
+}
+
+const hasAny = (low: string[], phrases: string[]) => findAny(low, phrases) >= 0
+
+function addDays(iso: string, n: number): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d + n))
+  return t.toISOString().slice(0, 10)
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** Returns the date and the indexes of tokens used to state it. */
+function findDate(low: string[], today: string): { date: string; used: Set<number> } {
+  const used = new Set<number>()
+  const y0 = Number(today.slice(0, 4))
+  const clamp = (y: number, m: number, d: number) => {
+    let iso = `${y}-${pad(m)}-${pad(d)}`
+    if (iso > today) iso = `${y - 1}-${pad(m)}-${pad(d)}`
+    return iso
+  }
+  for (let i = 0; i < low.length; i++) {
+    const t = low[i]
+    const slash = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$/.exec(t)
+    if (slash) {
+      used.add(i)
+      const y = slash[3] ? Number(slash[3].length === 2 ? `20${slash[3]}` : slash[3]) : y0
+      const iso = slash[3] ? `${y}-${pad(Number(slash[2]))}-${pad(Number(slash[1]))}` : clamp(y, Number(slash[2]), Number(slash[1]))
+      return { date: iso, used }
+    }
+    const mon = MONTHS[t]
+    if (mon) {
+      const before = /^\d{1,2}$/.test(low[i - 1] ?? '') ? i - 1 : -1
+      const after = /^\d{1,2}$/.test(low[i + 1] ?? '') ? i + 1 : -1
+      const di = before >= 0 ? before : after
+      if (di >= 0) {
+        used.add(i).add(di)
+        return { date: clamp(y0, mon, Number(low[di])), used }
+      }
+    }
+  }
+  const dbi = findAny(low, WORDS.dayBefore)
+  if (dbi >= 0) return { date: addDays(today, -2), used }
+  const yi = findAny(low, WORDS.yesterday)
+  if (yi >= 0) {
+    used.add(yi)
+    return { date: addDays(today, -1), used }
+  }
+  return { date: today, used }
+}
+
+/** All amounts in the sentence, in minor units, in order. */
+function findAmounts(low: string[], skip: Set<number>): number[] {
+  const out: number[] = []
+  for (let i = 0; i < low.length; i++) {
+    if (skip.has(i) || !/^\d+(\.\d+)?$/.test(low[i])) continue
+    let v = Number(low[i])
+    const mult = MULTIPLIERS[low[i + 1] ?? '']
+    if (mult) v *= mult
+    out.push(Math.round(v * 100))
+  }
+  return out
+}
+
+function findCategory(low: string[]): string | undefined {
+  let best: { key: string; i: number } | undefined
+  for (const [key, words] of Object.entries(CATEGORY_WORDS)) {
+    const i = findAny(low, words)
+    if (i >= 0 && (!best || i < best.i)) best = { key, i }
+  }
+  return best?.key
+}
+
+interface PersonHit {
+  name: string
+  index: number
+  role: 'to' | 'from' | 'subject' | 'none'
+  known: boolean
+}
+
+function findPerson(low: string[], orig: string[], ctx: ParseContext): PersonHit | undefined {
+  const roleAt = (i: number, len: number): PersonHit['role'] => {
+    const prev = low[i - 1]
+    const next = low[i + len]
+    if (prev === 'to' || prev === 'into' || TO_MARKERS.includes(next ?? '')) return 'to'
+    if (prev === 'from' || FROM_MARKERS.includes(next ?? '')) return 'from'
+    if (next === 'ne' && hasAny(low, GU_ROMAN_VERBS)) return 'to'
+    if (SUBJECT_MARKERS.includes(next ?? '')) return 'subject'
+    return 'none'
+  }
+  // 1. people the user already has
+  for (const p of ctx.people) {
+    for (const n of [p.name, ...p.aliases]) {
+      const parts = n.toLowerCase().split(/\s+/)
+      const i = find(low, parts.join(' '))
+      if (i >= 0) return { name: p.name, index: i, role: roleAt(i, parts.length), known: true }
+    }
+  }
+  // 2. a new name, found by the words around it
+  const candidate = (i: number) => {
+    const w = low[i]
+    return w !== undefined && !/\d/.test(w) && !isKeyword(w) && w.length > 1
+  }
+  const title = (i: number) => orig[i].charAt(0).toUpperCase() + orig[i].slice(1)
+  for (let i = 0; i < low.length; i++) {
+    if ((low[i] === 'to' || low[i] === 'from') && candidate(i + 1)) return { name: title(i + 1), index: i + 1, role: roleAt(i + 1, 1), known: false }
+  }
+  for (let i = 1; i < low.length; i++) {
+    const marker = [...TO_MARKERS, ...FROM_MARKERS, ...SUBJECT_MARKERS].includes(low[i])
+    if (marker && candidate(i - 1)) return { name: title(i - 1), index: i - 1, role: roleAt(i - 1, 1), known: false }
+  }
+  // "Ramesh returned 500", "Mahesh paid back 300"
+  const ri = findAny(low, WORDS.returned)
+  if (ri > 0 && candidate(ri - 1)) return { name: title(ri - 1), index: ri - 1, role: 'subject', known: false }
+  // "Paid back Ramesh 500", "repaid Mahesh"
+  if (ri >= 0) {
+    const len = WORDS.returned.find((p) => find(low, p) === ri)?.split(' ').length ?? 1
+    if (candidate(ri + len)) return { name: title(ri + len), index: ri + len, role: 'to', known: false }
+  }
+  // "Lent Ramesh 2000", "borrowed 1000 Mahesh" — a lone capitalised word
+  for (let i = 0; i < orig.length; i++) {
+    if (/^[A-Z][a-z]+$/.test(orig[i]) && candidate(i) && i > 0) return { name: orig[i], index: i, role: 'none', known: false }
+  }
+  return undefined
+}
+
+interface AccountMention {
+  hint: AccountHint
+  index: number
+  side?: 'from' | 'to'
+}
+
+function findAccounts(low: string[], ctx: ParseContext): AccountMention[] {
+  const out: AccountMention[] = []
+  const taken = new Set<number>()
+  const side = (i: number, len: number): AccountMention['side'] => {
+    const prev = low[i - 1]
+    const next = low[i + len]
+    if (prev === 'from' || FROM_MARKERS.includes(next ?? '')) return 'from'
+    if (prev === 'to' || prev === 'into' || ['me', 'mein', 'में', 'માં'].includes(next ?? '')) return 'to'
+    return undefined
+  }
+  for (const a of ctx.accounts) {
+    const parts = a.name.toLowerCase().split(/\s+/)
+    const i = find(low, parts.join(' '))
+    if (i >= 0 && !taken.has(i)) {
+      taken.add(i)
+      out.push({ hint: { name: a.name, subtype: a.subtype as AccountHint['subtype'] }, index: i, side: side(i, parts.length) })
+    }
+  }
+  for (const [subtype, words] of Object.entries(ACCOUNT_WORDS) as [NonNullable<AccountHint['subtype']>, string[]][]) {
+    for (const w of words) {
+      const i = find(low, w)
+      if (i >= 0 && !taken.has(i)) {
+        taken.add(i)
+        out.push({ hint: { subtype }, index: i, side: side(i, w.split(' ').length) })
+      }
+    }
+  }
+  return out.sort((a, b) => a.index - b.index)
+}
+
+function findPeriod(low: string[]): Period {
+  if (hasAny(low, ['today', 'aaj', 'आज', 'આજે'])) return 'today'
+  if (hasAny(low, ['last month', 'pichle mahine', 'pichhle mahine', 'पिछले महीने', 'ગયા મહિને'])) return 'last_month'
+  if (hasAny(low, ['week', 'hafte', 'hafta', 'हफ्ते', 'सप्ताह', 'અઠવાડિયે', 'અઠવાડિયા'])) return 'week'
+  if (hasAny(low, ['year', 'saal', 'sal', 'साल', 'વર્ષ', 'વર્ષે'])) return 'year'
+  return 'month'
+}
+
+function parseQuery(low: string[], orig: string[], ctx: ParseContext): Query {
+  if (hasAny(low, ['owes me', 'owe me', 'who owes', 'lena', 'lene', 'milna', 'लेना', 'लेने', 'मिलना', 'લેવાના'])) return { q: 'owes_me' }
+  if (hasAny(low, ['i owe', 'do i owe', 'dena', 'dene', 'देना', 'देने', 'આપવાના'])) return { q: 'i_owe' }
+  const p = findPerson(low, orig, ctx)
+  if (p?.known) return { q: 'person', name: p.name }
+  if (hasAny(low, ['earn', 'earned', 'income', 'kamaya', 'kamai', 'कमाया', 'कमाई', 'કમાણી', 'કમાયા'])) return { q: 'income', period: findPeriod(low) }
+  const category = findCategory(low)
+  if (!category && hasAny(low, ['balance', 'how much money', 'kitne paise', 'कितने पैसे', 'કેટલા પૈસા'])) return { q: 'balance' }
+  if (category && INCOME_CATEGORIES.has(category)) return { q: 'income', period: findPeriod(low) }
+  return { q: 'spend', period: findPeriod(low), category }
+}
+
+// ---------------------------------------------------------------- main
+
+function parseOne(text: string, ctx: ParseContext, dateOverride?: string): ParseResult {
+  const lang = detectLang(text)
+  const orig = tokenize(normalise(text))
+  const low = orig.map((t) => t.toLowerCase())
+  if (!low.length) return { kind: 'unknown', lang }
+
+  const joined = low.join(' ')
+  // commands
+  if (WORDS.undo.includes(joined) || low[0] === 'undo') return { kind: 'undo', lang }
+
+  const { date, used } = findDate(low, ctx.today)
+  const amounts = findAmounts(low, used)
+
+  const changeAt = findAny(low, WORDS.change)
+  const looksLikeEdit =
+    amounts.length > 0 &&
+    changeAt >= 0 &&
+    !findCategory(low) &&
+    !hasAny(low, [...WORDS.lend, ...WORDS.borrow, ...WORDS.returned, ...WORDS.income]) &&
+    (changeAt === 0 || /^\d+(\.\d+)?$/.test(low[0]))
+  if (looksLikeEdit) return { kind: 'edit_amount', lang, amount: amounts[amounts.length - 1] }
+
+  // questions
+  const isQuestion = text.trim().endsWith('?') || findAny(low, WORDS.question) === 0 || (findAny(low, WORDS.question) >= 0 && !amounts.length)
+  if (isQuestion) return { kind: 'query', lang, query: parseQuery(low, orig, ctx) }
+
+  if (!amounts.length) return { kind: 'unknown', lang }
+  const amount = amounts[0]
+  const category = findCategory(low)
+  const person = findPerson(low, orig, ctx)
+  const accounts = findAccounts(low, ctx)
+  const ctxPerson = person ? ctx.people.find((p) => p.name === person.name) : undefined
+  const base: Draft = { amount, date: dateOverride ?? date, memo: text.trim() }
+  const single = accounts.find((a) => a.side !== 'to')?.hint ?? accounts[0]?.hint
+  const txn = (d: Partial<Draft>, ask?: { reason: AskReason; options: DraftType[] }): ParseResult => ({
+    kind: 'txns',
+    lang,
+    drafts: [{ ...base, account: single, ...d }],
+    ask,
+  })
+
+  // loans
+  if (hasAny(low, WORDS.borrow)) return txn({ type: 'borrow', person: person?.name })
+  if (hasAny(low, WORDS.lend)) return txn({ type: 'lend', person: person?.name })
+
+  const ri = findAny(low, WORDS.returned)
+  if (ri >= 0 && person) {
+    let dir: DraftType
+    if (person.role === 'to') dir = 'repay_out'
+    else if (person.role === 'subject' || person.role === 'from') dir = 'repay_in'
+    else dir = person.index < ri ? 'repay_in' : 'repay_out'
+    return txn({ type: dir, person: person.name })
+  }
+
+  // transfers between own accounts
+  if (hasAny(low, WORDS.withdraw)) {
+    const from = accounts.find((a) => a.hint.subtype !== 'cash')?.hint ?? { subtype: 'bank' as const }
+    return txn({ type: 'transfer', from, to: { subtype: 'cash' }, account: undefined })
+  }
+  if (hasAny(low, WORDS.deposit) && !person) {
+    const to = accounts.find((a) => a.hint.subtype !== 'cash')?.hint ?? { subtype: 'bank' as const }
+    return txn({ type: 'transfer', from: { subtype: 'cash' }, to, account: undefined })
+  }
+  if ((hasAny(low, WORDS.transfer) || (accounts.length >= 2 && !category && !person)) && accounts.length >= 1) {
+    const from = accounts.find((a) => a.side === 'from')?.hint ?? (accounts.length >= 2 ? accounts[0].hint : undefined)
+    const to = accounts.find((a) => a.side === 'to' && a.hint !== from)?.hint ?? accounts.find((a) => a.hint !== from)?.hint
+    return txn({ type: 'transfer', from, to, account: undefined })
+  }
+
+  // income
+  const incomeCategory = category && INCOME_CATEGORIES.has(category) ? category : undefined
+  if (hasAny(low, WORDS.income) || incomeCategory) {
+    if (person && !incomeCategory) {
+      if (ctxPerson && ctxPerson.receivable > 0) return txn({ type: 'repay_in', person: person.name })
+      return txn({ person: person.name }, { reason: 'received_from_person', options: ['repay_in', 'borrow', 'income'] })
+    }
+    return txn({ type: 'income', category: incomeCategory ?? 'other_income' })
+  }
+
+  // giving money to a person: never guess loan vs payment
+  if (person && !category) {
+    const options: DraftType[] = ctxPerson && ctxPerson.payable > 0 ? ['repay_out', 'lend', 'expense'] : ['lend', 'repay_out', 'expense']
+    return txn({ person: person.name }, { reason: 'loan_or_payment', options })
+  }
+
+  if (category) return txn({ type: 'expense', category, person: person?.name })
+  if (hasAny(low, WORDS.expense)) return txn({ type: 'expense', category: 'other' })
+  return txn({}, { reason: 'what_type', options: ['expense', 'income'] })
+}
+
+/** Parses one chat message. A message with several amounts joined by "and"/"aur"/"और"/"અને" becomes several drafts. */
+export function parse(text: string, ctx: ParseContext): ParseResult {
+  const norm = normalise(text)
+  const parts = norm.split(/\s+(?:and|aur|और|અને|ane)\s+|[;]|,\s*/iu).filter((p) => p.trim())
+  if (parts.length > 1) {
+    const whole = tokenize(norm).map((t) => t.toLowerCase())
+    const { date } = findDate(whole, ctx.today)
+    const results = parts.map((p) => parseOne(p, ctx, date))
+    if (results.every((r) => r.kind === 'txns' && !r.ask && r.drafts.every((d) => d.type === 'expense' || d.type === 'income'))) {
+      return {
+        kind: 'txns',
+        lang: detectLang(text),
+        drafts: results.flatMap((r) => (r.kind === 'txns' ? r.drafts.map((d) => ({ ...d })) : [])),
+      }
+    }
+  }
+  return parseOne(text, ctx)
+}

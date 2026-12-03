@@ -1,0 +1,106 @@
+/** Amounts are integers in minor units (paise, cents). Never floats. */
+export type Minor = number
+
+export type AccountKind =
+  | 'asset' // cash, bank, upi, wallet
+  | 'liability' // credit card
+  | 'income'
+  | 'expense'
+  | 'receivable' // someone owes you
+  | 'payable' // you owe someone
+  | 'equity' // opening balances
+
+export type AccountSubtype = 'cash' | 'bank' | 'upi' | 'wallet' | 'card'
+
+export interface Account {
+  id: string
+  name: string
+  kind: AccountKind
+  subtype?: AccountSubtype
+  personId?: string
+  /** Category key for income/expense accounts, e.g. "fuel". */
+  category?: string
+  archived?: boolean
+}
+
+export interface Person {
+  id: string
+  name: string
+  aliases: string[]
+}
+
+export type TxnType =
+  | 'income'
+  | 'expense'
+  | 'transfer'
+  | 'lend'
+  | 'borrow'
+  | 'repay_in'
+  | 'repay_out'
+  | 'writeoff'
+  | 'opening'
+
+/** Debit = positive, credit = negative. Lines of one transaction sum to zero. */
+export interface Line {
+  accountId: string
+  amount: Minor
+}
+
+export interface Txn {
+  id: string
+  type: TxnType
+  /** ISO date YYYY-MM-DD */
+  date: string
+  memo: string
+  lines: Line[]
+  status: 'posted' | 'voided'
+  version: number
+  /** Id of the transaction this one replaced (edits). */
+  supersedes?: string
+  personId?: string
+  createdAt: string
+}
+
+export interface AuditEntry {
+  id: string
+  txnId: string
+  action: 'create' | 'edit' | 'void' | 'restore'
+  at: string
+}
+
+/** What the user means, before it becomes journal lines. */
+export type Intent =
+  | { type: 'expense'; amount: Minor; accountId: string; categoryAccountId: string; date: string; memo?: string }
+  | { type: 'income'; amount: Minor; accountId: string; categoryAccountId: string; date: string; memo?: string }
+  | { type: 'transfer'; amount: Minor; fromId: string; toId: string; date: string; memo?: string }
+  | { type: 'lend'; amount: Minor; personId: string; accountId: string; date: string; memo?: string }
+  | { type: 'borrow'; amount: Minor; personId: string; accountId: string; date: string; memo?: string }
+  | {
+      type: 'repay_in'
+      amount: Minor
+      personId: string
+      accountId: string
+      date: string
+      memo?: string
+      /** How to book any amount above what the person owes. */
+      excessAs?: 'payable' | 'income'
+    }
+  | {
+      type: 'repay_out'
+      amount: Minor
+      personId: string
+      accountId: string
+      date: string
+      memo?: string
+      excessAs?: 'receivable' | 'expense'
+    }
+  | { type: 'writeoff'; amount: Minor; personId: string; date: string; memo?: string }
+  | { type: 'opening'; amount: Minor; accountId: string; date: string; memo?: string }
+
+export interface LedgerSnapshot {
+  version: 1
+  accounts: Account[]
+  people: Person[]
+  txns: Txn[]
+  audit: AuditEntry[]
+}

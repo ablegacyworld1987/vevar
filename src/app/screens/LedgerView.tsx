@@ -1,0 +1,158 @@
+import { useState } from 'react'
+import { useApp } from '../state'
+import { personLine, todayISO } from '../engine'
+import { t } from '../../i18n'
+import { dateLabel, money } from '../format'
+import { TxnCard, txnAmount } from '../components/TxnCard'
+import { EditSheet } from '../components/EditSheet'
+
+type Seg = 'entries' | 'people' | 'accounts'
+
+export function LedgerView() {
+  const { lang } = useApp()
+  const [seg, setSeg] = useState<Seg>('entries')
+  const [person, setPerson] = useState<string | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+
+  if (person) return <PersonDetail personId={person} onBack={() => setPerson(null)} onEdit={setEditing} editing={editing} closeEdit={() => setEditing(null)} />
+
+  return (
+    <div className="page">
+      <div className="segmented" role="tablist">
+        {(['entries', 'people', 'accounts'] as Seg[]).map((s) => (
+          <button key={s} role="tab" aria-selected={seg === s} className={seg === s ? 'on' : ''} onClick={() => setSeg(s)}>
+            {t(lang, `ledger.${s}`)}
+          </button>
+        ))}
+      </div>
+      {seg === 'entries' && <Entries onEdit={setEditing} />}
+      {seg === 'people' && <People onOpen={setPerson} />}
+      {seg === 'accounts' && <Accounts />}
+      {editing && <EditSheet txnId={editing} onClose={() => setEditing(null)} />}
+    </div>
+  )
+}
+
+function Entries({ onEdit }: { onEdit: (id: string) => void }) {
+  const { ledger, lang } = useApp()
+  const [q, setQ] = useState('')
+  const today = todayISO()
+  const needle = q.trim().toLowerCase()
+  const txns = ledger
+    .posted()
+    .reverse()
+    .filter((x) => !needle || x.memo.toLowerCase().includes(needle) || String(txnAmount(x) / 100).includes(needle))
+  const days = new Map<string, typeof txns>()
+  for (const x of txns) days.set(x.date, [...(days.get(x.date) ?? []), x])
+  return (
+    <>
+      <input className="search" type="search" placeholder="🔍" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+      {[...days.entries()].map(([d, list]) => {
+        const spent = list.filter((x) => x.type === 'expense').reduce((s, x) => s + txnAmount(x), 0)
+        return (
+          <section key={d} className="day">
+            <header>
+              <span>{dateLabel(d, lang, today)}</span>
+              {spent > 0 && <span className="num tone-out">−{money(spent, lang)}</span>}
+            </header>
+            {list.map((x) => (
+              <TxnCard key={x.id} txn={x} onClick={() => onEdit(x.id)} />
+            ))}
+          </section>
+        )
+      })}
+    </>
+  )
+}
+
+function People({ onOpen }: { onOpen: (id: string) => void }) {
+  const { ledger, lang } = useApp()
+  const people = [...ledger.people.values()].map((p) => ({ p, b: ledger.personBalance(p.id) })).sort((a, b) => Math.abs(b.b.net) - Math.abs(a.b.net))
+  if (!people.length) return <p className="muted center">{t(lang, 'ledger.noPeople')}</p>
+  return (
+    <ul className="list">
+      {people.map(({ p, b }) => (
+        <li key={p.id}>
+          <button className="list-row" onClick={() => onOpen(p.id)}>
+            <span className="avatar" aria-hidden>
+              {p.name.charAt(0).toUpperCase()}
+            </span>
+            <span className="grow">
+              <span className="txn-title">{p.name}</span>
+              <span className="txn-sub">{personLine(ledger, p.id, lang)}</span>
+            </span>
+            <span className={`num ${b.net > 0 ? 'tone-lent' : b.net < 0 ? 'tone-out' : 'muted'}`}>{money(Math.abs(b.net), lang)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function PersonDetail(props: { personId: string; onBack: () => void; onEdit: (id: string) => void; editing: string | null; closeEdit: () => void }) {
+  const { ledger, lang } = useApp()
+  const p = ledger.people.get(props.personId)!
+  const txns = ledger.posted().filter((x) => x.personId === p.id)
+  const recvId = ledger.personAccount(p.id, 'receivable').id
+  const payId = ledger.personAccount(p.id, 'payable').id
+  let running = 0
+  const rows = txns.map((x) => {
+    for (const l of x.lines) {
+      if (l.accountId === recvId) running += l.amount
+      if (l.accountId === payId) running += l.amount
+    }
+    return { x, running }
+  })
+  const share = async () => {
+    const lines = [
+      `Vevar — ${p.name}`,
+      ...rows.map(({ x, running: r }) => `${x.date}  ${t('en', `type.${x.type}`)}  ${money(txnAmount(x), 'en')}  → ${money(r, 'en')}`),
+      personLine(ledger, p.id, 'en'),
+    ]
+    const text = lines.join('\n')
+    if (navigator.share) await navigator.share({ text }).catch(() => undefined)
+    else await navigator.clipboard?.writeText(text)
+  }
+  return (
+    <div className="page">
+      <button className="link back" onClick={props.onBack}>
+        ← {t(lang, 'ledger.people')}
+      </button>
+      <section className="hero card">
+        <span className="label">{p.name}</span>
+        <span className="hero-amount small-hero">{personLine(ledger, p.id, lang)}</span>
+        <button className="secondary" onClick={share}>
+          {t(lang, 'ledger.share')}
+        </button>
+      </section>
+      <span className="label">{t(lang, 'ledger.loans')}</span>
+      {[...rows].reverse().map(({ x, running: r }) => (
+        <div key={x.id} className="with-running">
+          <TxnCard txn={x} onClick={() => props.onEdit(x.id)} />
+          <span className={`running num ${r > 0 ? 'tone-lent' : r < 0 ? 'tone-out' : 'muted'}`}>
+            {t(lang, 'ledger.balance')}: {money(r, lang)}
+          </span>
+        </div>
+      ))}
+      {props.editing && <EditSheet txnId={props.editing} onClose={props.closeEdit} />}
+    </div>
+  )
+}
+
+function Accounts() {
+  const { ledger, lang } = useApp()
+  return (
+    <ul className="list">
+      {ledger.moneyAccounts().map((a) => (
+        <li key={a.id} className="list-row static">
+          <span className="grow">
+            <span className="txn-title">{a.name}</span>
+            <span className="txn-sub">{t(lang, `sub.${a.subtype ?? 'bank'}`)}</span>
+          </span>
+          <span className={`num ${a.kind === 'liability' ? 'tone-out' : ''}`}>{money(ledger.balance(a.id), lang)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+

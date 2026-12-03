@@ -1,0 +1,422 @@
+import { Ledger, LedgerError } from '../ledger/ledger'
+import type { Account, Intent, Txn } from '../ledger/types'
+import { parse, type AccountHint, type Draft, type DraftType, type ParseContext, type Period, type Query } from '../parser/parse'
+import { CATEGORY_NAMES, t, type Lang } from '../i18n'
+import { money } from './format'
+
+// ---------------------------------------------------------------- chat message shapes
+
+interface Base {
+  id: string
+  at: string
+}
+export type UserMsg = Base & { role: 'user'; text: string }
+export type TxnMsg = Base & { role: 'app'; kind: 'txn'; txnIds: string[]; undone?: boolean }
+export type AskMsg = Base & {
+  role: 'app'
+  kind: 'ask'
+  reason: string
+  options: string[]
+  drafts: Draft[]
+  /** For overpayments: the intent waiting for an answer. */
+  intent?: Intent
+  vars: Record<string, string>
+  resolved?: string
+}
+export type AnswerMsg = Base & { role: 'app'; kind: 'answer'; text: string; rows?: { label: string; amount: number }[]; txnIds?: string[] }
+export type InfoMsg = Base & { role: 'app'; kind: 'info'; text: string }
+export type ChatMsg = UserMsg | TxnMsg | AskMsg | AnswerMsg | InfoMsg
+
+const uid = () => crypto.randomUUID()
+const stamp = () => new Date().toISOString()
+
+export function todayISO(d = new Date()): string {
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+}
+
+// ---------------------------------------------------------------- resolving drafts
+
+export function parseContext(ledger: Ledger, today: string): ParseContext {
+  return {
+    today,
+    people: [...ledger.people.values()].map((p) => {
+      const b = ledger.personBalance(p.id)
+      return { name: p.name, aliases: p.aliases, receivable: b.receivable, payable: b.payable }
+    }),
+    accounts: ledger.moneyAccounts().map((a) => ({ name: a.name, subtype: a.subtype })),
+  }
+}
+
+/** The money account last used with this category, if any. */
+function recentFor(ledger: Ledger, categoryAccountId: string): Account | undefined {
+  const recent = ledger
+    .posted()
+    .reverse()
+    .find((t) => t.lines.some((l) => l.accountId === categoryAccountId))
+  const acc = recent?.lines.map((l) => ledger.accounts.get(l.accountId)).find((a) => a && (a.kind === 'asset' || a.kind === 'liability'))
+  return acc && !acc.archived ? acc : undefined
+}
+
+function bySubtype(ledger: Ledger, ...subtypes: string[]): Account {
+  const money = ledger.moneyAccounts()
+  for (const s of subtypes) {
+    const a = money.find((x) => x.subtype === s)
+    if (a) return a
+  }
+  return money[0]
+}
+
+function resolveAccount(ledger: Ledger, hint: AccountHint | undefined, fallback: () => Account): Account {
+  const money = ledger.moneyAccounts()
+  if (hint?.name) {
+    const byName = money.find((a) => a.name.toLowerCase() === hint.name!.toLowerCase())
+    if (byName) return byName
+  }
+  if (hint?.subtype) {
+    const bySub = money.find((a) => a.subtype === hint.subtype)
+    if (bySub) return bySub
+  }
+  return fallback()
+}
+
+export class NeedPerson extends Error {}
+
+export function draftToIntent(ledger: Ledger, d: Draft, type: DraftType): Intent {
+  const base = { amount: d.amount, date: d.date, memo: d.memo }
+  switch (type) {
+    case 'expense': {
+      const cat = ledger.categoryAccount(d.category && !isIncomeCat(d.category) ? d.category : 'other')
+      return { ...base, type, categoryAccountId: cat.id, accountId: resolveAccount(ledger, d.account, () => recentFor(ledger, cat.id) ?? bySubtype(ledger, 'cash')).id }
+    }
+    case 'income': {
+      const cat = ledger.categoryAccount(d.category && isIncomeCat(d.category) ? d.category : 'other_income')
+      const fallback = () => recentFor(ledger, cat.id) ?? bySubtype(ledger, 'bank', 'upi', 'cash')
+      return { ...base, type, categoryAccountId: cat.id, accountId: resolveAccount(ledger, d.account, fallback).id }
+    }
+    case 'transfer': {
+      const money = ledger.moneyAccounts()
+      const to = resolveAccount(ledger, d.to, () => money.find((a) => a.subtype === 'cash') ?? money[0])
+      const from = resolveAccount(ledger, d.from, () => money.find((a) => a.id !== to.id && a.subtype !== 'cash') ?? money.find((a) => a.id !== to.id) ?? to)
+      return { ...base, type, fromId: from.id, toId: to.id }
+    }
+    case 'lend':
+    case 'borrow':
+    case 'repay_in':
+    case 'repay_out': {
+      if (!d.person) throw new NeedPerson()
+      const p = ledger.ensurePerson(d.person)
+      return { ...base, type, personId: p.id, accountId: resolveAccount(ledger, d.account, () => bySubtype(ledger, 'cash')).id }
+    }
+  }
+}
+
+const INCOME_CATS = new Set(['salary', 'business', 'interest', 'gift_in', 'other_income'])
+const isIncomeCat = (c: string) => INCOME_CATS.has(c)
+
+// ---------------------------------------------------------------- the conversation
+
+export interface Turn {
+  /** Messages to append (the user's own message is added by the caller). */
+  messages: ChatMsg[]
+  /** Whether the ledger changed and must be saved. */
+  changed: boolean
+}
+
+/** Posts several intents as a unit: if one fails, the ones already posted are voided. */
+function postAll(ledger: Ledger, intents: Intent[]): Txn[] {
+  const done: Txn[] = []
+  try {
+    for (const i of intents) done.push(ledger.post(i))
+    return done
+  } catch (e) {
+    for (const t of done) {
+      ledger.txns.delete(t.id)
+      ledger.audit = ledger.audit.filter((a) => a.txnId !== t.id)
+    }
+    throw e
+  }
+}
+
+function postWithChecks(ledger: Ledger, intents: Intent[], lang: Lang, drafts: Draft[]): Turn {
+  try {
+    const txns = postAll(ledger, intents)
+    return { changed: true, messages: [{ id: uid(), at: stamp(), role: 'app', kind: 'txn', txnIds: txns.map((x) => x.id) }] }
+  } catch (e) {
+    if (e instanceof LedgerError && e.code === 'overpayment' && intents.length === 1) {
+      const i = intents[0] as Extract<Intent, { type: 'repay_in' | 'repay_out' }>
+      const name = ledger.people.get(i.personId)?.name ?? ''
+      const vars = { name, owed: money(Number(e.data?.owed), lang), excess: money(Number(e.data?.excess), lang) }
+      return {
+        changed: false,
+        messages: [
+          {
+            id: uid(),
+            at: stamp(),
+            role: 'app',
+            kind: 'ask',
+            reason: i.type === 'repay_in' ? 'overpay_in' : 'overpay_out',
+            options: i.type === 'repay_in' ? ['payable', 'gift_in'] : ['receivable', 'gift_out'],
+            drafts,
+            intent: i,
+            vars,
+          },
+        ],
+      }
+    }
+    const msg = e instanceof Error ? e.message : String(e)
+    return { changed: false, messages: [info(t(lang, 'chat.error', { msg }))] }
+  }
+}
+
+const info = (text: string): InfoMsg => ({ id: uid(), at: stamp(), role: 'app', kind: 'info', text })
+
+/** Handles one message typed by the user. */
+export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: Lang, today = todayISO()): Turn {
+  const r = parse(text, parseContext(ledger, today))
+  const replyLang: Lang = r.lang === 'en' ? lang : r.lang
+
+  if (r.kind === 'undo') {
+    const last = [...history].reverse().find((m): m is TxnMsg => m.role === 'app' && m.kind === 'txn' && !m.undone)
+    if (!last) return { changed: false, messages: [info(t(replyLang, 'chat.nothingToUndo'))] }
+    return undo(ledger, last, replyLang)
+  }
+
+  if (r.kind === 'edit_amount') {
+    const last = [...history].reverse().find((m): m is TxnMsg => m.role === 'app' && m.kind === 'txn' && !m.undone)
+    const txn = last && ledger.txns.get(last.txnIds[last.txnIds.length - 1])
+    const live = txn && latestVersion(ledger, txn.id)
+    if (!last || !live) return { changed: false, messages: [info(t(replyLang, 'chat.nothingToEdit'))] }
+    try {
+      const next = ledger.edit(live.id, { ...intentOf(ledger, live), amount: r.amount })
+      last.txnIds = last.txnIds.map((id) => (id === txn.id ? next.id : id))
+      return { changed: true, messages: [info(t(replyLang, 'chat.changed', { amount: money(r.amount, replyLang) }))] }
+    } catch (e) {
+      return { changed: false, messages: [info(t(replyLang, 'chat.error', { msg: (e as Error).message }))] }
+    }
+  }
+
+  if (r.kind === 'query') return { changed: false, messages: [answer(ledger, r.query, replyLang, today)] }
+
+  if (r.kind === 'unknown') return { changed: false, messages: [info(t(replyLang, 'chat.didntGet'))] }
+
+  if (r.ask) {
+    const d = r.drafts[0]
+    return {
+      changed: false,
+      messages: [
+        {
+          id: uid(),
+          at: stamp(),
+          role: 'app',
+          kind: 'ask',
+          reason: r.ask.reason,
+          options: r.ask.options,
+          drafts: r.drafts,
+          vars: { name: d.person ?? '', amount: money(d.amount, replyLang) },
+        },
+      ],
+    }
+  }
+
+  try {
+    const intents = r.drafts.map((d) => draftToIntent(ledger, d, d.type!))
+    return postWithChecks(ledger, intents, replyLang, r.drafts)
+  } catch (e) {
+    if (e instanceof NeedPerson) return { changed: false, messages: [info(t(replyLang, 'chat.needPerson'))] }
+    throw e
+  }
+}
+
+/** The user tapped an option on a question card. */
+export function answerAsk(ledger: Ledger, ask: AskMsg, option: string, lang: Lang): Turn {
+  ask.resolved = option
+  if (ask.intent) {
+    const i = ask.intent
+    const excessAs =
+      i.type === 'repay_in'
+        ? (option === 'payable' ? 'payable' : 'income')
+        : (option === 'receivable' ? 'receivable' : 'expense')
+    return postWithChecks(ledger, [{ ...i, excessAs } as Intent], lang, ask.drafts)
+  }
+  const type = option as DraftType
+  try {
+    const intents = ask.drafts.map((d) => draftToIntent(ledger, d, type))
+    return postWithChecks(ledger, intents, lang, ask.drafts)
+  } catch (e) {
+    if (e instanceof NeedPerson) return { changed: true, messages: [info(t(lang, 'chat.needPerson'))] }
+    throw e
+  }
+}
+
+export function undo(ledger: Ledger, msg: TxnMsg, lang: Lang): Turn {
+  try {
+    for (const id of [...msg.txnIds].reverse()) {
+      const live = latestVersion(ledger, id)
+      if (live) ledger.void(live.id)
+    }
+    msg.undone = true
+    return { changed: true, messages: [] }
+  } catch (e) {
+    return { changed: false, messages: [info(t(lang, 'chat.error', { msg: (e as Error).message }))] }
+  }
+}
+
+export function restoreMsg(ledger: Ledger, msg: TxnMsg, lang: Lang): Turn {
+  try {
+    for (const id of msg.txnIds) ledger.restore(id)
+    msg.undone = false
+    return { changed: true, messages: [] }
+  } catch (e) {
+    return { changed: false, messages: [info(t(lang, 'chat.error', { msg: (e as Error).message }))] }
+  }
+}
+
+/** Follows the edit chain to the version that is live now. */
+export function latestVersion(ledger: Ledger, id: string): Txn | undefined {
+  let cur = ledger.txns.get(id)
+  for (;;) {
+    if (!cur) return undefined
+    if (cur.status === 'posted') return cur
+    const next = [...ledger.txns.values()].find((x) => x.supersedes === cur!.id)
+    if (!next) return undefined
+    cur = next
+  }
+}
+
+/** Rebuilds the intent behind a posted transaction, so it can be edited. */
+export function intentOf(ledger: Ledger, t: Txn): Intent {
+  const acc = (id: string) => ledger.accounts.get(id)!
+  const debit = t.lines.find((l) => l.amount > 0)!
+  const credit = t.lines.find((l) => l.amount < 0)!
+  const money = (pred: (a: Account) => boolean) => t.lines.map((l) => acc(l.accountId)).find(pred)!
+  const isMoney = (a: Account) => a.kind === 'asset' || a.kind === 'liability'
+  const amount = t.lines.filter((l) => l.amount > 0).reduce((s, l) => s + l.amount, 0)
+  const base = { amount, date: t.date, memo: t.memo }
+  switch (t.type) {
+    case 'expense':
+      return { ...base, type: 'expense', categoryAccountId: debit.accountId, accountId: credit.accountId }
+    case 'income':
+      return { ...base, type: 'income', accountId: debit.accountId, categoryAccountId: credit.accountId }
+    case 'transfer':
+      return { ...base, type: 'transfer', toId: debit.accountId, fromId: credit.accountId }
+    case 'opening': {
+      const a = money(isMoney)
+      return { ...base, type: 'opening', accountId: a.id }
+    }
+    case 'writeoff':
+      return { ...base, type: 'writeoff', personId: t.personId! }
+    case 'lend':
+    case 'borrow':
+    case 'repay_in':
+    case 'repay_out':
+      return { ...base, type: t.type, personId: t.personId!, accountId: money(isMoney).id }
+  }
+}
+
+// ---------------------------------------------------------------- questions
+
+export function periodRange(p: Period, today: string): [string, string] {
+  const [y, m] = today.split('-').map(Number)
+  const iso = (d: Date) => d.toISOString().slice(0, 10)
+  switch (p) {
+    case 'today':
+      return [today, today]
+    case 'week': {
+      const d = new Date(`${today}T00:00:00Z`)
+      const dow = (d.getUTCDay() + 6) % 7 // Monday = 0
+      return [iso(new Date(d.getTime() - dow * 864e5)), today]
+    }
+    case 'month':
+      return [`${today.slice(0, 7)}-01`, today]
+    case 'last_month': {
+      const first = new Date(Date.UTC(y, m - 2, 1))
+      const last = new Date(Date.UTC(y, m - 1, 0))
+      return [iso(first), iso(last)]
+    }
+    case 'year':
+      return [`${y}-01-01`, today]
+  }
+}
+
+export function categoryName(ledger: Ledger, accountId: string, lang: Lang): string {
+  const a = ledger.accounts.get(accountId)
+  if (!a) return ''
+  return (a.category && CATEGORY_NAMES[a.category]?.[lang]) || a.name
+}
+
+function answer(ledger: Ledger, q: Query, lang: Lang, today: string): AnswerMsg {
+  const msg = (text: string, rows?: AnswerMsg['rows'], txnIds?: string[]): AnswerMsg => ({
+    id: uid(),
+    at: stamp(),
+    role: 'app',
+    kind: 'answer',
+    text,
+    rows,
+    txnIds,
+  })
+  switch (q.q) {
+    case 'spend':
+    case 'income': {
+      const [from, to] = periodRange(q.period, today)
+      const tot = ledger.totals(from, to)
+      const period = t(lang, `period.${q.period}`)
+      const ids = ledger
+        .posted()
+        .filter((x) => x.date >= from && x.date <= to && x.type === (q.q === 'spend' ? 'expense' : 'income'))
+      if (q.q === 'income') return msg(t(lang, 'q.income', { amount: money(tot.income, lang), period }), undefined, ids.map((x) => x.id))
+      if (q.category) {
+        const cat = ledger.categoryAccount(q.category)
+        const amt = tot.byCategory.get(cat.id) ?? 0
+        const these = ids.filter((x) => x.lines.some((l) => l.accountId === cat.id))
+        return msg(t(lang, 'q.spendCat', { amount: money(amt, lang), period, cat: categoryName(ledger, cat.id, lang) }), undefined, these.map((x) => x.id))
+      }
+      const rows = [...tot.byCategory.entries()]
+        .filter(([id]) => ledger.accounts.get(id)?.kind === 'expense')
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([id, amount]) => ({ label: categoryName(ledger, id, lang), amount }))
+      return msg(t(lang, 'q.spend', { amount: money(tot.expense, lang), period }), rows, ids.map((x) => x.id))
+    }
+    case 'owes_me': {
+      const rows = [...ledger.people.values()]
+        .map((p) => ({ label: p.name, amount: ledger.personBalance(p.id).net }))
+        .filter((r) => r.amount > 0)
+        .sort((a, b) => b.amount - a.amount)
+      if (!rows.length) return msg(t(lang, 'q.nobody'))
+      return msg(t(lang, 'q.owesMe', { amount: money(ledger.totalOwedToYou(), lang) }), rows)
+    }
+    case 'i_owe': {
+      const rows = [...ledger.people.values()]
+        .map((p) => ({ label: p.name, amount: -ledger.personBalance(p.id).net }))
+        .filter((r) => r.amount > 0)
+        .sort((a, b) => b.amount - a.amount)
+      if (!rows.length) return msg(t(lang, 'q.nobody'))
+      return msg(t(lang, 'q.iOwe', { amount: money(ledger.totalYouOwe(), lang) }), rows)
+    }
+    case 'person': {
+      const p = ledger.findPerson(q.name)!
+      return msg(personLine(ledger, p.id, lang))
+    }
+    case 'balance': {
+      const rows = ledger.moneyAccounts().map((a) => ({ label: a.name, amount: a.kind === 'liability' ? -ledger.balance(a.id) : ledger.balance(a.id) }))
+      const total = rows.reduce((s, r) => s + r.amount, 0)
+      return msg(t(lang, 'q.balance', { amount: money(total, lang) }), rows)
+    }
+  }
+}
+
+export function personLine(ledger: Ledger, personId: string, lang: Lang): string {
+  const p = ledger.people.get(personId)!
+  const net = ledger.personBalance(personId).net
+  if (net > 0) return t(lang, 'person.owesYou', { name: p.name, amount: money(net, lang) })
+  if (net < 0) return t(lang, 'person.youOwe', { name: p.name, amount: money(-net, lang) })
+  return t(lang, 'person.settled', { name: p.name })
+}
+
+/** Sum of cash, bank, UPI and wallet balances (credit cards not included). */
+export function available(ledger: Ledger): number {
+  return ledger
+    .moneyAccounts()
+    .filter((a) => a.kind === 'asset')
+    .reduce((s, a) => s + ledger.balance(a.id), 0)
+}
