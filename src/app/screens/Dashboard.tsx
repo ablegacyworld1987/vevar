@@ -3,6 +3,7 @@ import { useApp } from '../state'
 import { available, categoryName, periodRange, todayISO } from '../engine'
 import { t } from '../../i18n'
 import { money } from '../format'
+import { BadgesCard } from './Badges'
 
 export function Dashboard() {
   const { ledger, lang, rev, vault, setTab } = useApp()
@@ -65,6 +66,8 @@ export function Dashboard() {
           </div>
         </div>
       </section>
+
+      {hasEntries && <BadgesCard />}
 
       <section className="card">
         <span className="label">{t(lang, 'dash.top')}</span>

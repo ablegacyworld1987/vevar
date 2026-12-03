@@ -5,6 +5,7 @@ import { EXAMPLES, t } from '../../i18n'
 import { money } from '../format'
 import { TxnCard } from '../components/TxnCard'
 import { EditSheet } from '../components/EditSheet'
+import { BADGE_ICONS, type BadgeId } from '../badges'
 import { allowCloud, cloudAllowed, listen, voiceMode, voiceSupported, type Listening } from '../voice'
 
 const UNDO_MS = 10_000
@@ -148,6 +149,8 @@ function Message({ m, onEdit }: { m: ChatMsg; onEdit: (id: string) => void }) {
 
   if (m.kind === 'info') return <div className="bubble app">{m.text}</div>
 
+  if (m.kind === 'badge') return <BadgeBubble id={m.badge} />
+
   if (m.kind === 'answer')
     return (
       <div className="bubble app answer">
@@ -199,6 +202,25 @@ function Message({ m, onEdit }: { m: ChatMsg; onEdit: (id: string) => void }) {
           )
         )}
       </div>
+    </div>
+  )
+}
+
+function BadgeBubble({ id }: { id: string }) {
+  const { lang, setTab } = useApp()
+  return (
+    <div className="bubble app badge-msg">
+      <span className="badge-msg-icon" aria-hidden>
+        {BADGE_ICONS[id as BadgeId] ?? '🏅'}
+      </span>
+      <span className="grow">
+        <span className="badge-msg-kicker">{t(lang, 'badges.new')}</span>
+        <strong>{t(lang, `badge.${id}.name`)}</strong>
+        <span className="muted small">{t(lang, `badge.${id}.desc`)}</span>
+        <button className="link" onClick={() => setTab('badges')}>
+          {t(lang, 'badges.seeAll')}
+        </button>
+      </span>
     </div>
   )
 }

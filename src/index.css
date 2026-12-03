@@ -890,3 +890,86 @@ button.txn-card:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- badges ---------- */
+.badge-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.badge-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.badge-tile .badge-icon {
+  font-size: 30px;
+  line-height: 1.2;
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.badge-tile.earned {
+  border-color: var(--primary);
+}
+.badge-tile.earned .badge-icon {
+  filter: none;
+  opacity: 1;
+}
+.badge-tile .bar {
+  margin-top: 4px;
+}
+.badge-state {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary);
+}
+.badge-state.muted {
+  font-weight: 400;
+  color: var(--text-2);
+}
+.badge-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+.badge-strip-icons {
+  font-size: 20px;
+  letter-spacing: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.badge-msg {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  border: 1px solid var(--primary);
+}
+.badge-msg-icon {
+  font-size: 32px;
+  line-height: 1;
+}
+.badge-msg .grow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+}
+.badge-msg-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+}

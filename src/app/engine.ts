@@ -25,7 +25,8 @@ export type AskMsg = Base & {
 }
 export type AnswerMsg = Base & { role: 'app'; kind: 'answer'; text: string; rows?: { label: string; amount: number }[]; txnIds?: string[] }
 export type InfoMsg = Base & { role: 'app'; kind: 'info'; text: string }
-export type ChatMsg = UserMsg | TxnMsg | AskMsg | AnswerMsg | InfoMsg
+export type BadgeMsg = Base & { role: 'app'; kind: 'badge'; badge: string }
+export type ChatMsg = UserMsg | TxnMsg | AskMsg | AnswerMsg | InfoMsg | BadgeMsg
 
 const uid = () => crypto.randomUUID()
 const stamp = () => new Date().toISOString()

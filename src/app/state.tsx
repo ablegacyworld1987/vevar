@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Ledger } from '../ledger/ledger'
 import type { Loaded, Settings, StoredMessage, Vault } from '../storage/vault'
-import type { ChatMsg } from './engine'
+import type { BadgeMsg, ChatMsg } from './engine'
+import { badges } from './badges'
 import type { Lang } from '../i18n'
 
-export type Tab = 'chat' | 'dashboard' | 'ledger' | 'reports' | 'settings'
+export type Tab = 'chat' | 'dashboard' | 'ledger' | 'reports' | 'settings' | 'badges'
 
 interface AppState {
   vault: Vault
@@ -19,6 +20,8 @@ interface AppState {
   /** Runs a change against the ledger/messages, then saves it encrypted. */
   apply: (fn: () => { changed: boolean; messages?: ChatMsg[] } | void) => void
   setSettings: (s: Settings) => void
+  /** Posts a chat message for any badge earned since the last check. */
+  checkBadges: () => void
   replaceAll: (l: Loaded) => void
   lock: () => void
   saving: boolean
@@ -58,6 +61,25 @@ export function AppProvider(props: { vault: Vault; loaded: Loaded; onLock: () =>
       .finally(() => setSaving(false))
   }, [vault])
 
+  const checkBadges = useCallback(() => {
+    void vault.lastBackupAt().then((backupAt) => {
+      const { ledger: l, messages: m, settings: s } = live.current
+      const userTexts = m.flatMap((x) => (x.role === 'user' ? [x.text] : []))
+      const seen = new Set(s.seenBadges ?? [])
+      const fresh = badges({ ledger: l, userTexts, backedUp: !!backupAt }).filter((b) => b.earned && !seen.has(b.id))
+      if (!fresh.length) return
+      const at = new Date().toISOString()
+      const added: BadgeMsg[] = fresh.map((b) => ({ id: crypto.randomUUID(), at, role: 'app', kind: 'badge', badge: b.id }))
+      const nextMessages = [...live.current.messages, ...added]
+      const nextSettings = { ...live.current.settings, seenBadges: [...seen, ...fresh.map((b) => b.id)] }
+      live.current.messages = nextMessages
+      live.current.settings = nextSettings
+      setMessages(nextMessages)
+      setSettingsState(nextSettings)
+      persist()
+    })
+  }, [vault, persist])
+
   const apply = useCallback<AppState['apply']>(
     (fn) => {
       const res = fn()
@@ -67,8 +89,9 @@ export function AppProvider(props: { vault: Vault; loaded: Loaded; onLock: () =>
       setMessages(next)
       setRev((r) => r + 1)
       persist()
+      if (res?.changed || added.length) checkBadges()
     },
-    [persist],
+    [persist, checkBadges],
   )
 
   const setSettings = useCallback(
@@ -96,8 +119,8 @@ export function AppProvider(props: { vault: Vault; loaded: Loaded; onLock: () =>
   }, [vault, onLock])
 
   const value = useMemo<AppState>(
-    () => ({ vault, ledger, messages, settings, lang: settings.lang, rev, tab, setTab, apply, setSettings, replaceAll, lock, saving, saveError }),
-    [vault, ledger, messages, settings, rev, tab, apply, setSettings, replaceAll, lock, saving, saveError],
+    () => ({ vault, ledger, messages, settings, lang: settings.lang, rev, tab, setTab, apply, setSettings, checkBadges, replaceAll, lock, saving, saveError }),
+    [vault, ledger, messages, settings, rev, tab, apply, setSettings, checkBadges, replaceAll, lock, saving, saveError],
   )
   return <Ctx.Provider value={value}>{props.children}</Ctx.Provider>
 }

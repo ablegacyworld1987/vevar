@@ -7,6 +7,7 @@ import { Dashboard } from './app/screens/Dashboard'
 import { LedgerView } from './app/screens/LedgerView'
 import { Reports } from './app/screens/Reports'
 import { Settings } from './app/screens/Settings'
+import { Badges } from './app/screens/Badges'
 import { t, type Lang } from './i18n'
 
 const vault = new Vault()
@@ -84,7 +85,7 @@ function Shell() {
           <span>Vevar</span>
         </div>
         {TABS.map((x) => (
-          <button key={x.id} className={`nav-item ${tab === x.id ? 'on' : ''}`} aria-current={tab === x.id ? 'page' : undefined} onClick={() => setTab(x.id)}>
+          <button key={x.id} className={`nav-item ${tab === x.id || (tab === 'badges' && x.id === 'dashboard') ? 'on' : ''}`} aria-current={tab === x.id || (tab === 'badges' && x.id === 'dashboard') ? 'page' : undefined} onClick={() => setTab(x.id)}>
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
               <path d={x.icon} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />
             </svg>
@@ -99,6 +100,7 @@ function Shell() {
         {tab === 'ledger' && <LedgerView />}
         {tab === 'reports' && <Reports />}
         {tab === 'settings' && <Settings />}
+        {tab === 'badges' && <Badges />}
       </main>
     </div>
   )

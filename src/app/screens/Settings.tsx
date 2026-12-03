@@ -17,7 +17,7 @@ function download(name: string, blob: Blob) {
 }
 
 export function Settings() {
-  const { ledger, lang, settings, setSettings, apply, vault, messages, replaceAll, lock } = useApp()
+  const { ledger, lang, settings, setSettings, apply, vault, messages, replaceAll, lock, checkBadges } = useApp()
   const [name, setName] = useState('')
   const [subtype, setSubtype] = useState<AccountSubtype>('bank')
   const [opening, setOpening] = useState('')
@@ -51,6 +51,7 @@ export function Settings() {
     download(`vevar-backup-${todayISO()}.vbk`, blob)
     setPw('')
     setNote('✓')
+    checkBadges()
   }
 
   const restore = async (file: File) => {

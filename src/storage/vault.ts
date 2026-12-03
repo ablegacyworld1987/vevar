@@ -51,6 +51,8 @@ export interface Settings {
   lang: 'en' | 'hi' | 'gu'
   theme: 'auto' | 'light' | 'dark'
   currency: string
+  /** Badges the person has already been told about. */
+  seenBadges?: string[]
 }
 
 export const DEFAULT_SETTINGS: Settings = { lang: 'en', theme: 'auto', currency: 'INR' }
