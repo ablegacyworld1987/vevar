@@ -5,6 +5,7 @@ import { EXAMPLES, t } from '../../i18n'
 import { money } from '../format'
 import { TxnCard } from '../components/TxnCard'
 import { EditSheet } from '../components/EditSheet'
+import { allowCloud, cloudAllowed, listen, voiceMode, voiceSupported, type Listening } from '../voice'
 
 const UNDO_MS = 10_000
 
@@ -14,6 +15,38 @@ export function Chat() {
   const [editing, setEditing] = useState<string | null>(null)
   const [, tick] = useState(0)
   const endRef = useRef<HTMLDivElement>(null)
+  const [listening, setListening] = useState(false)
+  const [voiceNote, setVoiceNote] = useState('')
+  const recRef = useRef<Listening | null>(null)
+  const canVoice = voiceSupported()
+
+  useEffect(() => () => recRef.current?.stop(), [])
+
+  const startVoice = async () => {
+    setVoiceNote('')
+    const mode = await voiceMode(lang)
+    if (!mode) return setVoiceNote(t(lang, 'voice.unsupported'))
+    if (mode === 'cloud' && !cloudAllowed()) {
+      if (!confirm(t(lang, 'voice.cloudConfirm'))) return
+      allowCloud()
+    }
+    if (mode === 'cloud' && !navigator.onLine) return setVoiceNote(t(lang, 'voice.offline'))
+    setText('')
+    setListening(true)
+    recRef.current = listen(
+      lang,
+      mode === 'local',
+      (heard) => setText(heard),
+      (error) => {
+        recRef.current = null
+        setListening(false)
+        if (error === 'not-allowed' || error === 'service-not-allowed') setVoiceNote(t(lang, 'voice.denied'))
+        else if (error === 'network') setVoiceNote(t(lang, 'voice.offline'))
+        else if (error) setVoiceNote(t(lang, 'voice.failed'))
+      },
+    )
+  }
+  const stopVoice = () => recRef.current?.stop()
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
@@ -59,6 +92,11 @@ export function Chat() {
         ))}
         <div ref={endRef} />
       </div>
+      {(listening || voiceNote) && (
+        <p className={`voice-note ${listening ? 'on' : ''}`} role="status">
+          {listening ? t(lang, 'voice.listening') : voiceNote}
+        </p>
+      )}
       <form
         className="composer"
         onSubmit={(e) => {
@@ -68,17 +106,36 @@ export function Chat() {
       >
         <input
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value)
+            setVoiceNote('')
+          }}
+          readOnly={listening}
           placeholder={t(lang, 'chat.placeholder')}
           aria-label={t(lang, 'chat.placeholder')}
           enterKeyHint="send"
           autoComplete="off"
         />
-        <button className="send" disabled={!text.trim()} aria-label={t(lang, 'chat.send')}>
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
-            <path d="M3 11.5 20 4l-7.5 17-2.2-7.3L3 11.5Z" fill="currentColor" />
-          </svg>
-        </button>
+        {listening ? (
+          <button type="button" className="send mic on" onClick={stopVoice} aria-label={t(lang, 'voice.stop')}>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden>
+              <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+            </svg>
+          </button>
+        ) : canVoice && !text.trim() ? (
+          <button type="button" className="send mic" onClick={startVoice} aria-label={t(lang, 'voice.start')}>
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+              <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" fill="currentColor" />
+              <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </button>
+        ) : (
+          <button className="send" disabled={!text.trim()} aria-label={t(lang, 'chat.send')}>
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+              <path d="M3 11.5 20 4l-7.5 17-2.2-7.3L3 11.5Z" fill="currentColor" />
+            </svg>
+          </button>
+        )}
       </form>
       {editing && <EditSheet txnId={editing} onClose={() => setEditing(null)} />}
     </div>

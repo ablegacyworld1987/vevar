@@ -675,6 +675,30 @@ button.txn-card:hover {
   border: 0;
 }
 
+.send.mic.on {
+  background: var(--out, #dc2626);
+  color: #fff;
+  animation: vevar-pulse 1.4s ease-in-out infinite;
+}
+@keyframes vevar-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(220 38 38 / 0.45); }
+  50% { box-shadow: 0 0 0 10px rgb(220 38 38 / 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .send.mic.on { animation: none; }
+}
+.voice-note {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 14px;
+  color: var(--text-2);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.voice-note.on {
+  color: var(--text);
+}
+
 /* ---------- ledger ---------- */
 .segmented {
   display: flex;
