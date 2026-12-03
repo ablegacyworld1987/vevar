@@ -22,7 +22,11 @@ const csp: Plugin = {
   },
 }
 
+// GitHub Pages serves the app from /vevar/; local dev and other hosts use the root.
+const base = process.env.VEVAR_BASE ?? '/'
+
 export default defineConfig({
+  base,
   plugins: [
     react(),
     csp,
@@ -36,10 +40,11 @@ export default defineConfig({
         theme_color: '#059669',
         background_color: '#fafaf9',
         display: 'standalone',
-        start_url: '/',
+        start_url: '.',
+        scope: '.',
         icons: [
-          { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-          { src: '/icon-maskable.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },
+          { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: 'icon-maskable.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },
         ],
       },
       workbox: { globPatterns: ['**/*.{js,css,html,svg}'] },
