@@ -46,12 +46,15 @@ export type Query =
   | { q: 'i_owe' }
   | { q: 'person'; name: string }
   | { q: 'balance' }
+  | { q: 'budget' }
 
 export type ParseResult =
   | { kind: 'txns'; lang: Lang; drafts: Draft[]; ask?: { reason: AskReason; options: DraftType[] } }
   | { kind: 'undo'; lang: Lang }
   | { kind: 'edit_amount'; lang: Lang; amount: number }
   | { kind: 'query'; lang: Lang; query: Query }
+  /** Sets (amount > 0) or removes (0) a monthly budget; no category means the overall budget. */
+  | { kind: 'set_budget'; lang: Lang; amount: number; category?: string }
   | { kind: 'unknown'; lang: Lang }
 
 export interface ParseContext {
@@ -322,6 +325,15 @@ function parseOne(text: string, ctx: ParseContext, dateOverride?: string): Parse
 
   const { date, used } = findDate(low, ctx.today)
   const amounts = findAmounts(low, used)
+
+  // budgets: "food budget 5000", "budget 30000", "remove fuel budget", "budget?"
+  if (hasAny(low, WORDS.budget)) {
+    const found = findCategory(low)
+    const category = found && !INCOME_CATEGORIES.has(found) ? found : undefined
+    if (hasAny(low, WORDS.remove)) return { kind: 'set_budget', lang, amount: 0, category }
+    if (amounts.length && !text.trim().endsWith('?')) return { kind: 'set_budget', lang, amount: amounts[0], category }
+    return { kind: 'query', lang, query: { q: 'budget' } }
+  }
 
   const changeAt = findAny(low, WORDS.change)
   const looksLikeEdit =

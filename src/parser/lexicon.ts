@@ -53,6 +53,8 @@ export const WORDS = {
   transfer: ['transfer', 'transferred', 'moved', 'move'],
   withdraw: ['withdrew', 'withdraw', 'withdrawn', 'atm', 'nikale', 'nikala', 'निकाले', 'निकाला', 'ઉપાડ્યા'],
   deposit: ['deposited', 'deposit', 'jama kiya', 'jama kiye', 'जमा किए', 'जमा किया', 'જમા કર્યા'],
+  budget: ['budget', 'budgets', 'bajet', 'बजट', 'બજેટ'],
+  remove: ['remove', 'delete', 'clear', 'no', 'hatao', 'hata do', 'हटाओ', 'हटा दो', 'કાઢો', 'કાઢી નાખો'],
   undo: ['undo', 'cancel', 'delete', 'delete last', 'delete it', 'remove', 'remove last', 'hatao', 'galat', 'हटाओ', 'रद्द', 'ગલત', 'કાઢી નાખો', 'રદ'],
   change: ['change it to', 'make it', 'change to', 'actually', 'correct it to', 'nahi', 'not', 'नहीं', 'નહીં'],
   today: ['today', 'aaj', 'आज', 'આજે', 'આજ'],

@@ -5,7 +5,7 @@ import type { BadgeMsg, ChatMsg } from './engine'
 import { badges } from './badges'
 import type { Lang } from '../i18n'
 
-export type Tab = 'chat' | 'dashboard' | 'ledger' | 'reports' | 'settings' | 'badges'
+export type Tab = 'chat' | 'dashboard' | 'ledger' | 'reports' | 'settings' | 'badges' | 'budgets'
 
 interface AppState {
   vault: Vault

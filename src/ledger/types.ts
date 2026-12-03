@@ -103,4 +103,6 @@ export interface LedgerSnapshot {
   people: Person[]
   txns: Txn[]
   audit: AuditEntry[]
+  /** Monthly spending limits in minor units, by expense category key, plus 'total'. */
+  budgets?: Record<string, Minor>
 }

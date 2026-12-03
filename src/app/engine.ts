@@ -171,10 +171,66 @@ function postWithChecks(ledger: Ledger, intents: Intent[], lang: Lang, drafts: D
 
 const info = (text: string): InfoMsg => ({ id: uid(), at: stamp(), role: 'app', kind: 'info', text })
 
+// ---------------------------------------------------------------- budgets
+
+export function budgetName(ledger: Ledger, key: string, lang: Lang): string {
+  return key === 'total' ? t(lang, 'budget.total') : categoryName(ledger, ledger.categoryAccount(key).id, lang)
+}
+
+function spentByBudget(ledger: Ledger, today: string): Map<string, number> {
+  return new Map(ledger.budgetStatus(today).map((b) => [b.key, b.spent]))
+}
+
+/** Warnings for budgets that this change pushed past 80% or past 100% of their limit. */
+function budgetAlerts(ledger: Ledger, before: Map<string, number>, lang: Lang, today: string): InfoMsg[] {
+  const out: InfoMsg[] = []
+  for (const b of ledger.budgetStatus(today)) {
+    const was = before.get(b.key) ?? 0
+    const vars = {
+      cat: budgetName(ledger, b.key, lang),
+      spent: money(b.spent, lang),
+      limit: money(b.limit, lang),
+      left: money(b.left, lang),
+      pct: String(b.pct),
+    }
+    if (was < b.limit && b.spent >= b.limit) out.push(info(t(lang, 'budget.over', vars)))
+    else if (was < b.limit * 0.8 && b.spent >= b.limit * 0.8 && b.spent < b.limit) out.push(info(t(lang, 'budget.near', vars)))
+  }
+  return out
+}
+
+/** Runs a change and adds budget warnings if it moved this month's spending past a threshold. */
+function withBudgetAlerts(ledger: Ledger, lang: Lang, today: string, fn: () => Turn): Turn {
+  const before = spentByBudget(ledger, today)
+  const turn = fn()
+  if (turn.changed && ledger.budgets.size) turn.messages.push(...budgetAlerts(ledger, before, lang, today))
+  return turn
+}
+
+function setBudget(ledger: Ledger, key: string, amount: number, lang: Lang, today: string): Turn {
+  try {
+    ledger.setBudget(key, amount)
+  } catch (e) {
+    return { changed: false, messages: [info(t(lang, 'chat.error', { msg: (e as Error).message }))] }
+  }
+  const cat = budgetName(ledger, key, lang)
+  if (amount <= 0) return { changed: true, messages: [info(t(lang, 'budget.removed', { cat }))] }
+  const b = ledger.budgetStatus(today).find((x) => x.key === key)!
+  return {
+    changed: true,
+    messages: [info(t(lang, 'budget.set', { cat, limit: money(b.limit, lang), spent: money(b.spent, lang), pct: String(b.pct) }))],
+  }
+}
+
 /** Handles one message typed by the user. */
 export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: Lang, today = todayISO()): Turn {
   const r = parse(text, parseContext(ledger, today))
   const replyLang: Lang = r.lang === 'en' ? lang : r.lang
+  if (r.kind === 'set_budget') return setBudget(ledger, r.category ?? 'total', r.amount, replyLang, today)
+  return withBudgetAlerts(ledger, replyLang, today, () => respondTo(ledger, history, r, replyLang, today))
+}
+
+function respondTo(ledger: Ledger, history: ChatMsg[], r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' }>, replyLang: Lang, today: string): Turn {
 
   if (r.kind === 'undo') {
     const last = [...history].reverse().find((m): m is TxnMsg => m.role === 'app' && m.kind === 'txn' && !m.undone)
@@ -229,7 +285,11 @@ export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: 
 }
 
 /** The user tapped an option on a question card. */
-export function answerAsk(ledger: Ledger, ask: AskMsg, option: string, lang: Lang): Turn {
+export function answerAsk(ledger: Ledger, ask: AskMsg, option: string, lang: Lang, today = todayISO()): Turn {
+  return withBudgetAlerts(ledger, lang, today, () => answerAskInner(ledger, ask, option, lang))
+}
+
+function answerAskInner(ledger: Ledger, ask: AskMsg, option: string, lang: Lang): Turn {
   ask.resolved = option
   if (ask.intent) {
     const i = ask.intent
@@ -397,6 +457,12 @@ function answer(ledger: Ledger, q: Query, lang: Lang, today: string): AnswerMsg 
     case 'person': {
       const p = ledger.findPerson(q.name)!
       return msg(personLine(ledger, p.id, lang))
+    }
+    case 'budget': {
+      const list = ledger.budgetStatus(today)
+      if (!list.length) return msg(t(lang, 'q.budgetNone'))
+      const rows = list.map((b) => ({ label: `${budgetName(ledger, b.key, lang)} · ${b.pct}%`, amount: b.left }))
+      return msg(t(lang, 'q.budget'), rows)
     }
     case 'balance': {
       const rows = ledger.moneyAccounts().map((a) => ({ label: a.name, amount: a.kind === 'liability' ? -ledger.balance(a.id) : ledger.balance(a.id) }))

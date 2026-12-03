@@ -25,7 +25,7 @@ interface RecordRow {
   data: ArrayBuffer
 }
 
-type RecordKind = 'account' | 'person' | 'txn' | 'audit' | 'message' | 'settings'
+type RecordKind = 'account' | 'person' | 'txn' | 'audit' | 'message' | 'settings' | 'budgets'
 
 interface MetaRow {
   key: string
@@ -189,6 +189,7 @@ export class Vault {
       else if (r.kind === 'audit') snap.audit.push(v as LedgerSnapshot['audit'][number])
       else if (r.kind === 'message') messages.push(v as StoredMessage)
       else if (r.kind === 'settings') settings = { ...DEFAULT_SETTINGS, ...(v as Settings) }
+      else if (r.kind === 'budgets') snap.budgets = v as Record<string, number>
     }
     // Many entries share a millisecond, so keep the order they were saved in.
     const order = (a: { at: string; seq?: unknown }, b: { at: string; seq?: unknown }) =>
@@ -211,6 +212,7 @@ export class Vault {
       ...s.audit.map((v, seq) => ({ id: `u:${v.id}`, kind: 'audit' as const, value: { ...v, seq } })),
       ...messages.map((v, seq) => ({ id: `m:${v.id}`, kind: 'message' as const, value: { ...v, seq } })),
       { id: 'settings', kind: 'settings', value: settings },
+      { id: 'budgets', kind: 'budgets', value: s.budgets ?? {} },
     ]
     const rows: RecordRow[] = []
     const fresh = new Map<string, string>()

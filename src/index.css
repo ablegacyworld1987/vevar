@@ -973,3 +973,26 @@ button.txn-card:hover {
   letter-spacing: 0.04em;
   color: var(--primary);
 }
+
+/* ---------- budgets ---------- */
+.budget-list {
+  gap: 14px;
+}
+.budget-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+}
+.budget-bar.ok > div { background: var(--primary); }
+.budget-bar.near > div { background: var(--lent); }
+.budget-bar.over > div { background: var(--out); }
+.budget-left.near { color: var(--lent); font-weight: 600; }
+.budget-left.over { color: var(--out); font-weight: 600; }
+.budget-input {
+  width: 120px;
+  flex: none;
+  text-align: right;
+  min-height: 40px;
+  padding: 6px 10px;
+}

@@ -56,11 +56,22 @@ export interface Totals {
 const uid = () => crypto.randomUUID()
 const now = () => new Date().toISOString()
 
+export interface BudgetLine {
+  key: string
+  limit: Minor
+  spent: Minor
+  left: Minor
+  /** Share of the limit used, rounded, can pass 100. */
+  pct: number
+}
+
 export class Ledger {
   accounts = new Map<string, Account>()
   people = new Map<string, Person>()
   txns = new Map<string, Txn>()
   audit: AuditEntry[] = []
+  /** Monthly spending limits: expense category key (e.g. 'food') or 'total' → minor units. */
+  budgets = new Map<string, Minor>()
 
   /** A fresh book with default categories, an equity account and a Cash account. */
   static create(): Ledger {
@@ -77,6 +88,7 @@ export class Ledger {
     for (const p of s.people) l.people.set(p.id, { ...p, aliases: [...p.aliases] })
     for (const t of s.txns) l.txns.set(t.id, { ...t, lines: t.lines.map((x) => ({ ...x })) })
     l.audit = s.audit.map((a) => ({ ...a }))
+    for (const [k, v] of Object.entries(s.budgets ?? {})) l.budgets.set(k, v)
     return l
   }
 
@@ -87,6 +99,7 @@ export class Ledger {
       people: [...this.people.values()],
       txns: [...this.txns.values()],
       audit: [...this.audit],
+      budgets: Object.fromEntries(this.budgets),
     }
   }
 
@@ -381,6 +394,33 @@ export class Ledger {
       }
     }
     return out
+  }
+
+  // ---------- budgets ----------
+
+  /** Sets a monthly limit for an expense category key or 'total'. 0 or less removes it. */
+  setBudget(key: string, amount: Minor): void {
+    if (key !== 'total') {
+      const a = this.categoryAccount(key)
+      if (a.kind !== 'expense') throw new LedgerError('not_expense_category', `${key} is not a spending category`)
+    }
+    if (!Number.isInteger(amount)) throw new LedgerError('bad_amount', 'Budget must be a whole number of paise')
+    if (amount <= 0) this.budgets.delete(key)
+    else this.budgets.set(key, amount)
+  }
+
+  /** How each budget stands for the month containing `day` (YYYY-MM-DD). 'total' comes first. */
+  budgetStatus(day: string): BudgetLine[] {
+    const from = `${day.slice(0, 7)}-01`
+    const [y, m] = from.split('-').map(Number)
+    const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
+    const tot = this.totals(from, to)
+    const out: BudgetLine[] = []
+    for (const [key, limit] of this.budgets) {
+      const spent = key === 'total' ? tot.expense : (tot.byCategory.get(this.categoryAccount(key).id) ?? 0)
+      out.push({ key, limit, spent, left: limit - spent, pct: Math.round((spent / limit) * 100) })
+    }
+    return out.sort((a, b) => (a.key === 'total' ? -1 : b.key === 'total' ? 1 : b.pct - a.pct))
   }
 
   /** Loans given to a person, with repayments allocated oldest first. */
