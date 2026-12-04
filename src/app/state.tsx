@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Ledger } from '../ledger/ledger'
 import type { Loaded, Settings, StoredMessage, Vault } from '../storage/vault'
-import { runRecurring, type BadgeMsg, type ChatMsg } from './engine'
+import { dueDigest, runRecurring, type BadgeMsg, type ChatMsg } from './engine'
 import { badges } from './badges'
 import type { Lang } from '../i18n'
 
-export type Tab = 'chat' | 'dashboard' | 'ledger' | 'reports' | 'settings' | 'badges' | 'budgets'
+export type Tab = 'chat' | 'dashboard' | 'ledger' | 'reports' | 'settings' | 'badges' | 'budgets' | 'due'
 
 interface AppState {
   vault: Vault
@@ -99,6 +99,8 @@ export function AppProvider(props: { vault: Vault; loaded: Loaded; onLock: () =>
     const run = () => {
       const { ledger: l, settings: s } = live.current
       if ([...l.recurring.values()].some((r) => r.active)) apply(() => runRecurring(l, s.lang))
+      const due = dueDigest(l, s.lang, live.current.messages)
+      if (due.messages.length) apply(() => due)
     }
     run()
     const onVisible = () => {

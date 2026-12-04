@@ -5,6 +5,7 @@ import { t } from '../../i18n'
 import { money } from '../format'
 import { BadgesCard } from './Badges'
 import { BudgetsCard } from './Budgets'
+import { DueCard } from './Due'
 
 export function Dashboard() {
   const { ledger, lang, rev, vault, setTab } = useApp()
@@ -68,6 +69,7 @@ export function Dashboard() {
         </div>
       </section>
 
+      {hasEntries && <DueCard />}
       {hasEntries && <BudgetsCard />}
 
       {hasEntries && <BadgesCard />}

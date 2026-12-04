@@ -92,7 +92,7 @@ function People({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 function PersonDetail(props: { personId: string; onBack: () => void; onEdit: (id: string) => void; editing: string | null; closeEdit: () => void }) {
-  const { ledger, lang, settings } = useApp()
+  const { ledger, lang, settings, apply } = useApp()
   const p = ledger.people.get(props.personId)!
   const txns = ledger.posted().filter((x) => x.personId === p.id)
   const recvId = ledger.personAccount(p.id, 'receivable').id
@@ -128,6 +128,39 @@ function PersonDetail(props: { personId: string; onBack: () => void; onEdit: (id
           {t(lang, 'ledger.share')}
         </button>
       </section>
+      {ledger.personBalance(p.id).net !== 0 && (
+        <section className="card">
+          <label className="field">
+            <span>{t(lang, 'due.date')}</span>
+            <div className="due-field">
+              <input
+                type="date"
+                value={p.due ?? ''}
+                onChange={(e) =>
+                  apply(() => {
+                    ledger.setPersonDue(p.id, e.target.value || undefined)
+                    return { changed: true }
+                  })
+                }
+              />
+              {p.due && (
+                <button
+                  className="link"
+                  onClick={() =>
+                    apply(() => {
+                      ledger.setPersonDue(p.id, undefined)
+                      return { changed: true }
+                    })
+                  }
+                >
+                  {t(lang, 'due.clear')}
+                </button>
+              )}
+            </div>
+            <span className="muted small">{t(lang, 'due.dateHint')}</span>
+          </label>
+        </section>
+      )}
       <section className="card">
         <PhoneField personId={p.id} />
         {ledger.personBalance(p.id).net !== 0 && <p className="muted small">{t(lang, 'wa.note')}</p>}

@@ -30,6 +30,8 @@ export interface Person {
   aliases: string[]
   /** WhatsApp number as digits with country code, e.g. 919876543210. Optional. */
   phone?: string
+  /** When the money between you is due back (ISO date). Cleared automatically once you are settled. */
+  due?: string
 }
 
 export type TxnType =

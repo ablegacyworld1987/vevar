@@ -5,6 +5,7 @@ import { CATEGORY_NAMES, t, type Lang } from '../i18n'
 import { dateLabel, money } from './format'
 import { scheduleFrom } from '../ledger/schedule'
 import type { Recurring, RecurringIntent } from '../ledger/types'
+import { CURRENCY_WORDS, DAY_AFTER, DAY_BEFORE, DAY_TRAILERS, EVERY, RECURRING, WEEKDAYS } from '../parser/lexicon'
 
 // ---------------------------------------------------------------- chat message shapes
 
@@ -26,8 +27,11 @@ export type AskMsg = Base & {
   resolved?: string
 }
 export type AnswerMsg = Base & { role: 'app'; kind: 'answer'; text: string; rows?: { label: string; amount: number }[]; txnIds?: string[] }
-/** `wa` is a person id: the bubble then offers to open WhatsApp with a reminder to them. */
-export type InfoMsg = Base & { role: 'app'; kind: 'info'; text: string; wa?: string }
+/**
+ * `wa` is a person id: the bubble then offers to open WhatsApp with a reminder to them.
+ * `digest` marks a due-date reminder, so the same one is not shown twice.
+ */
+export type InfoMsg = Base & { role: 'app'; kind: 'info'; text: string; wa?: string; digest?: string }
 export type BadgeMsg = Base & { role: 'app'; kind: 'badge'; badge: string }
 export type ChatMsg = UserMsg | TxnMsg | AskMsg | AnswerMsg | InfoMsg | BadgeMsg
 
@@ -185,6 +189,125 @@ export function remind(ledger: Ledger, name: string | undefined, lang: Lang): Tu
   return { changed: false, messages: [{ ...info(personLine(ledger, p.id, lang)), wa: p.id }] }
 }
 
+// ---------------------------------------------------------------- due dates
+
+/** One thing coming up: money due between you and a person, or a repeating entry such as an EMI, rent or a bill. */
+export interface DueItem {
+  /** Stable id of this occurrence. */
+  key: string
+  date: string
+  /** Days from today; negative when overdue. */
+  days: number
+  amount: number
+  /** collect: they owe you. pay: you owe them. repeat: a repeating entry. */
+  kind: 'collect' | 'pay' | 'repeat'
+  personId?: string
+  recurringId?: string
+}
+
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5)
+}
+
+/** Everything due within `within` days, plus anything owed that is already overdue, soonest first. */
+export function upcoming(ledger: Ledger, today = todayISO(), within = 30): DueItem[] {
+  const out: DueItem[] = []
+  for (const p of ledger.people.values()) {
+    if (!p.due) continue
+    const net = ledger.personBalance(p.id).net
+    const days = daysBetween(today, p.due)
+    if (!net || days > within) continue
+    out.push({ key: `due:${p.id}:${p.due}`, date: p.due, days, amount: Math.abs(net), kind: net > 0 ? 'collect' : 'pay', personId: p.id })
+  }
+  for (const r of ledger.recurring.values()) {
+    const days = daysBetween(today, r.next)
+    if (!r.active || days < 0 || days > within) continue
+    out.push({ key: `rec:${r.id}:${r.next}`, date: r.next, days, amount: r.intent.amount, kind: 'repeat', recurringId: r.id })
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key))
+}
+
+/** Who or what an item is about: "Ramesh owes you", "You owe Mahesh", or the repeating entry's name. */
+export function dueTitle(ledger: Ledger, it: DueItem, lang: Lang): string {
+  if (it.kind === 'repeat') {
+    const r = ledger.recurring.get(it.recurringId!)
+    return r ? recurringTitle(ledger, r, lang) : ''
+  }
+  const name = ledger.people.get(it.personId!)?.name ?? ''
+  return t(lang, it.kind === 'collect' ? 'due.collect' : 'due.pay', { name })
+}
+
+/** "today", "tomorrow", "in 3 days", "3 days late". */
+export function dueWhen(days: number, lang: Lang): string {
+  if (days === 0) return t(lang, 'due.today')
+  if (days === 1) return t(lang, 'due.tomorrow')
+  if (days > 1) return t(lang, 'due.inDays', { n: days })
+  return t(lang, days === -1 ? 'due.late1' : 'due.late', { n: -days })
+}
+
+function dueText(ledger: Ledger, it: DueItem, lang: Lang, today: string): string {
+  const vars = { title: dueTitle(ledger, it, lang), amount: money(it.amount, lang), date: dateLabel(it.date, lang, today), when: dueWhen(it.days, lang) }
+  return t(lang, it.kind === 'repeat' ? 'due.msgRepeat' : it.days === 0 ? 'due.msgToday' : 'due.msg', vars)
+}
+
+/**
+ * Reminders to show in chat when the app opens: money due tomorrow, today or overdue (again each week it stays overdue),
+ * and repeating entries coming up in the next 3 days. Each one is shown once.
+ */
+export function dueDigest(ledger: Ledger, lang: Lang, history: ChatMsg[], today = todayISO()): Turn {
+  const seen = new Set(history.flatMap((m) => (m.role === 'app' && m.kind === 'info' && m.digest ? [m.digest] : [])))
+  const messages: ChatMsg[] = []
+  for (const it of upcoming(ledger, today, 3)) {
+    let stage: string
+    if (it.kind === 'repeat') {
+      if (it.days < 1) continue
+      stage = 'soon'
+    } else {
+      if (it.days > 1) continue
+      stage = it.days === 1 ? 'soon' : it.days === 0 ? 'today' : `late${Math.floor(-it.days / 7)}`
+    }
+    const digest = `${it.key}:${stage}`
+    if (seen.has(digest)) continue
+    messages.push({ ...info(dueText(ledger, it, lang, today)), digest, ...(it.kind === 'collect' || it.kind === 'pay' ? { wa: it.personId } : {}) })
+  }
+  return { changed: false, messages }
+}
+
+/** "Ramesh due 15 Dec" sets the date; "Ramesh due?" says what it is. */
+export function setDue(ledger: Ledger, name: string, date: string | undefined, lang: Lang, today = todayISO()): Turn {
+  const p = ledger.findPerson(name)
+  if (!p) return { changed: false, messages: [info(t(lang, 'wa.who'))] }
+  const net = ledger.personBalance(p.id).net
+  if (!net) return { changed: false, messages: [info(t(lang, 'due.settled', { name: p.name }))] }
+  const vars = { name: p.name, amount: money(Math.abs(net), lang) }
+  if (!date) {
+    if (!p.due) return { changed: false, messages: [info(t(lang, 'due.none', vars))] }
+    const it = upcoming(ledger, today, 100_000).find((x) => x.personId === p.id)!
+    return { changed: false, messages: [{ ...info(dueText(ledger, it, lang, today)), wa: p.id }] }
+  }
+  ledger.setPersonDue(p.id, date)
+  return { changed: true, messages: [info(t(lang, net > 0 ? 'due.setCollect' : 'due.setPay', { ...vars, date: dateLabel(date, lang, today) }))] }
+}
+
+/** "What's due?": the next 30 days. */
+export function dueList(ledger: Ledger, lang: Lang, today = todayISO()): Turn {
+  const items = upcoming(ledger, today, 30)
+  if (!items.length) return { changed: false, messages: [info(t(lang, 'due.nothing'))] }
+  return {
+    changed: false,
+    messages: [
+      {
+        id: uid(),
+        at: stamp(),
+        role: 'app',
+        kind: 'answer',
+        text: t(lang, 'due.listTitle'),
+        rows: items.map((it) => ({ label: `${dateLabel(it.date, lang, today)} · ${dueTitle(ledger, it, lang)}${it.days < 0 ? ` (${dueWhen(it.days, lang)})` : ''}`, amount: it.amount })),
+      },
+    ],
+  }
+}
+
 // ---------------------------------------------------------------- budgets
 
 export function budgetName(ledger: Ledger, key: string, lang: Lang): string {
@@ -266,8 +389,29 @@ export function describeSchedule(r: Pick<Recurring, 'freq' | 'day' | 'month'>, l
 }
 
 /** What a rule posts, e.g. "Rent" or "SBI → Cash". */
+/** Words that describe the schedule or the money, not what the entry is for. */
+const SCHEDULE_WORDS = new Set(
+  [...Object.values(RECURRING).flat(), ...EVERY, ...DAY_BEFORE, ...DAY_AFTER, ...DAY_TRAILERS, ...Object.keys(WEEKDAYS), ...CURRENCY_WORDS, 'the', 'on', 'of', 'a', 'an']
+    .flatMap((p) => p.toLowerCase().split(' ')),
+)
+const ACRONYMS = new Set(['emi', 'sip', 'lic', 'ppf', 'rd', 'fd', 'dth', 'sbi', 'hdfc', 'icici'])
+
+/** What the user called a repeating entry: "home loan emi 15000 every month on 5th" → "Home loan EMI". */
+export function recurringName(memo: string | undefined): string | undefined {
+  if (!memo) return undefined
+  const words = memo
+    .split(/\s+/)
+    .filter((w) => w && !/\d/.test(w) && !SCHEDULE_WORDS.has(w.toLowerCase().replace(/[.,!?]/g, '')))
+    .map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w))
+  const name = words.join(' ').trim()
+  if (!name || name.length > 32) return undefined
+  return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
 export function recurringTitle(ledger: Ledger, r: Recurring, lang: Lang): string {
   const i = r.intent
+  const named = recurringName(i.memo)
+  if (named) return named
   if (i.type === 'transfer') return `${ledger.accounts.get(i.fromId)?.name ?? '?'} → ${ledger.accounts.get(i.toId)?.name ?? '?'}`
   return categoryName(ledger, i.categoryAccountId, lang)
 }
@@ -318,6 +462,8 @@ export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: 
   const replyLang: Lang = r.lang === 'en' ? lang : r.lang
   if (r.kind === 'set_budget') return setBudget(ledger, r.category ?? 'total', r.amount, replyLang, today)
   if (r.kind === 'remind') return remind(ledger, r.person, replyLang)
+  if (r.kind === 'set_due') return setDue(ledger, r.person, r.date, replyLang, today)
+  if (r.kind === 'due_list') return dueList(ledger, replyLang, today)
   if (r.kind === 'recurring_unclear') return { changed: false, messages: [info(t(replyLang, 'rec.unclear'))] }
   if (r.kind === 'set_recurring') {
     const rec = r
@@ -329,7 +475,7 @@ export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: 
 function respondTo(
   ledger: Ledger,
   history: ChatMsg[],
-  r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' | 'set_recurring' | 'recurring_unclear' | 'remind' }>,
+  r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' | 'set_recurring' | 'recurring_unclear' | 'remind' | 'set_due' | 'due_list' }>,
   replyLang: Lang,
   today: string,
 ): Turn {

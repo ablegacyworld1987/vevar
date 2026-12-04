@@ -19,7 +19,7 @@ import {
   DAY_AFTER,
   DAY_TRAILERS,
 } from './lexicon'
-import type { Frequency } from '../ledger/schedule'
+import { firstOnOrAfter, type Frequency } from '../ledger/schedule'
 
 export type DraftType = 'expense' | 'income' | 'transfer' | 'lend' | 'borrow' | 'repay_in' | 'repay_out'
 export type Lang = 'en' | 'hi' | 'gu'
@@ -68,6 +68,10 @@ export type ParseResult =
   | { kind: 'recurring_unclear'; lang: Lang }
   /** Send someone a reminder on WhatsApp. `person` is a known person's name, if one was named. */
   | { kind: 'remind'; lang: Lang; person?: string }
+  /** Set (date) or ask about (no date) a person's due date. */
+  | { kind: 'set_due'; lang: Lang; person: string; date?: string }
+  /** "What's due?": list what's coming up. */
+  | { kind: 'due_list'; lang: Lang }
   | { kind: 'unknown'; lang: Lang }
 
 export interface ParseContext {
@@ -191,6 +195,57 @@ function findDate(low: string[], today: string): { date: string; used: Set<numbe
     return { date: addDays(today, -1), used }
   }
   return { date: today, used }
+}
+
+/**
+ * A due date, which is in the future (unlike entry dates, which are in the past):
+ * "15 Dec", "15/12", "15th", "15 tarikh", "tomorrow". A month date more than a month ago means next year.
+ */
+function findDueDate(low: string[], today: string): { date?: string; used: Set<number> } {
+  const used = new Set<number>()
+  const y0 = Number(today.slice(0, 4))
+  const isDay = (s: string | undefined) => !!s && /^\d{1,2}$/.test(s) && Number(s) >= 1 && Number(s) <= 31
+  const ahead = (m: number, d: number) => {
+    const iso = `${y0}-${pad(m)}-${pad(d)}`
+    return iso < addDays(today, -31) ? `${y0 + 1}-${pad(m)}-${pad(d)}` : iso
+  }
+  for (let i = 0; i < low.length; i++) {
+    const slash = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$/.exec(low[i])
+    if (slash) {
+      used.add(i)
+      const [d, m] = [Number(slash[1]), Number(slash[2])]
+      if (slash[3]) return { date: `${slash[3].length === 2 ? `20${slash[3]}` : slash[3]}-${pad(m)}-${pad(d)}`, used }
+      return { date: ahead(m, d), used }
+    }
+    const mon = MONTHS[low[i]]
+    if (mon) {
+      const di = isDay(low[i - 1]) ? i - 1 : isDay(low[i + 1]) ? i + 1 : -1
+      if (di >= 0) {
+        used.add(i).add(di)
+        return { date: ahead(mon, Number(low[di])), used }
+      }
+    }
+    // a day of the month: the next time it comes round
+    if (isDay(low[i]) && DAY_AFTER.includes(low[i + 1] ?? '')) {
+      used.add(i).add(i + 1)
+      return { date: firstOnOrAfter({ freq: 'monthly', day: Number(low[i]) }, today), used }
+    }
+    if (DAY_BEFORE.includes(low[i]) && isDay(low[i + 1])) {
+      used.add(i).add(i + 1)
+      return { date: firstOnOrAfter({ freq: 'monthly', day: Number(low[i + 1]) }, today), used }
+    }
+  }
+  const tm = findAny(low, WORDS.tomorrow)
+  if (tm >= 0) {
+    used.add(tm)
+    return { date: addDays(today, 1), used }
+  }
+  const td = findAny(low, WORDS.today)
+  if (td >= 0) {
+    used.add(td)
+    return { date: today, used }
+  }
+  return { used }
 }
 
 /** All amounts in the sentence, in minor units, in order. */
@@ -346,6 +401,16 @@ function parseOne(text: string, ctx: ParseContext, dateOverride?: string): Parse
     if (hasAny(low, WORDS.remove)) return { kind: 'set_budget', lang, amount: 0, category }
     if (amounts.length && !text.trim().endsWith('?')) return { kind: 'set_budget', lang, amount: amounts[0], category }
     return { kind: 'query', lang, query: { q: 'budget' } }
+  }
+
+  // due dates: "Ramesh due 15 Dec", "Ramesh 15 tarikh tak dega", "what's due?"
+  if (hasAny(low, WORDS.due)) {
+    const due = findDueDate(low, ctx.today)
+    if (!findAmounts(low, due.used).length) {
+      const hit = findPerson(low, orig, ctx)
+      if (hit?.known) return { kind: 'set_due', lang, person: hit.name, date: due.date }
+      if (!due.date) return { kind: 'due_list', lang }
+    }
   }
 
   // "remind Ramesh", "Ramesh ko yaad dilao", "whatsapp Ramesh"

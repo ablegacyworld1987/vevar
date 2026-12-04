@@ -1141,3 +1141,38 @@ button.txn-card:hover {
   outline: 2px solid var(--text);
   outline-offset: 2px;
 }
+
+/* ---------- due dates ---------- */
+.due-list .due-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.due-list .due-row:last-child {
+  border-bottom: 0;
+}
+.due-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+.due-actions .wa-btn.compact {
+  margin-top: 0;
+}
+.due-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.due-field input {
+  flex: 1;
+}
+a.link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}

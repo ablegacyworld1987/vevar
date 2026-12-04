@@ -53,6 +53,13 @@ export const WORDS = {
   transfer: ['transfer', 'transferred', 'moved', 'move'],
   withdraw: ['withdrew', 'withdraw', 'withdrawn', 'atm', 'nikale', 'nikala', 'निकाले', 'निकाला', 'ઉપાડ્યા'],
   deposit: ['deposited', 'deposit', 'jama kiya', 'jama kiye', 'जमा किए', 'जमा किया', 'જમા કર્યા'],
+  /** Due dates: "Ramesh due 15 Dec", "Ramesh 15 tarikh tak dega", "what's due?" */
+  due: [
+    'due', 'due date', 'return by', 'pay by', 'give by', 'pay back by', 'till', 'until', 'deadline', 'upcoming', 'coming up',
+    'will pay', 'will return', 'will give', 'tak', 'dega', 'degi', 'denge', 'lautayega', 'lautayegi',
+    'तक', 'देगा', 'देगी', 'देंगे', 'लौटाएगा', 'लौटाएगी', 'સુધી', 'sudhi', 'આપશે', 'aapse', 'apse', 'પાછા આપશે',
+  ],
+  tomorrow: ['tomorrow', 'kal', 'कल', 'આવતીકાલે', 'કાલે', 'kale', 'aavtikale'],
   remind: ['remind', 'reminder', 'whatsapp', 'yaad dilao', 'yaad dila do', 'yaad karao', 'याद दिलाओ', 'याद दिला दो', 'याद दिलाना', 'યાદ કરાવો', 'યાદ અપાવો', 'yaad karavo'],
   budget: ['budget', 'budgets', 'bajet', 'बजट', 'બજેટ'],
   remove: ['remove', 'delete', 'clear', 'no', 'hatao', 'hata do', 'हटाओ', 'हटा दो', 'કાઢો', 'કાઢી નાખો'],

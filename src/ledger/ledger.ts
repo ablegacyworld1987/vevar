@@ -156,6 +156,20 @@ export class Ledger {
     else delete p.phone
   }
 
+  /** Sets or (with undefined) clears when the money between you and a person is due. */
+  setPersonDue(personId: string, date: string | undefined): void {
+    const p = this.people.get(personId)
+    if (!p) throw new LedgerError('no_person', 'Unknown person')
+    if (date) p.due = date
+    else delete p.due
+  }
+
+  /** Once nothing is owed either way, a due date has nothing left to be about. */
+  private clearDueIfSettled(personId: string | undefined) {
+    const p = personId ? this.people.get(personId) : undefined
+    if (p?.due && this.personBalance(p.id).net === 0) delete p.due
+  }
+
   personAccount(personId: string, kind: 'receivable' | 'payable'): Account {
     for (const a of this.accounts.values()) if (a.personId === personId && a.kind === kind) return a
     throw new LedgerError('no_person', 'Unknown person')
@@ -278,6 +292,7 @@ export class Ledger {
     }
     this.txns.set(t.id, t)
     this.audit.push({ id: uid(), txnId: t.id, action: opts.supersedes ? 'edit' : 'create', at: t.createdAt })
+    this.clearDueIfSettled(personId)
     return t
   }
 
@@ -323,6 +338,7 @@ export class Ledger {
       throw e
     }
     this.audit.push({ id: uid(), txnId, action: 'void', at: now() })
+    this.clearDueIfSettled(t.personId)
   }
 
   /** A loan that has repayments against it cannot be removed or shrunk below what was repaid. */
@@ -344,6 +360,7 @@ export class Ledger {
     this.checkInvariants(t.lines)
     t.status = 'posted'
     this.audit.push({ id: uid(), txnId, action: 'restore', at: now() })
+    this.clearDueIfSettled(t.personId)
   }
 
   private mustTxn(id: string): Txn {
