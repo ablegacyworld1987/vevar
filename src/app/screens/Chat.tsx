@@ -7,6 +7,7 @@ import { TxnCard } from '../components/TxnCard'
 import { EditSheet } from '../components/EditSheet'
 import { PhotoPicker } from '../components/Receipt'
 import { WhatsAppButton } from '../components/WhatsApp'
+import { BackupBanner } from '../components/BackupBanner'
 import { shrinkPhoto } from '../photo'
 import { addContact, contactsSupported, pickContacts } from '../contacts'
 import { BADGE_ICONS, type BadgeId } from '../badges'
@@ -133,6 +134,7 @@ export function Chat() {
 
   return (
     <div className="chat">
+      <BackupBanner className="chat-banner" />
       <div className="chat-scroll" role="log" aria-live="polite">
         {messages.length === 0 && (
           <div className="chat-empty">

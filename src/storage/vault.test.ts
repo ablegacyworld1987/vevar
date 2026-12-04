@@ -118,5 +118,7 @@ describe('Vault', () => {
     const again = await b.unlock('999999')
     expect(again.ledger.personBalance(again.ledger.findPerson('Mahesh')!.id).payable).toBe(100000)
     expect(await a.lastBackupAt()).not.toBeNull()
+    // the restored phone counts as backed up when that file was made
+    expect(await b.lastBackupAt()).toBe(await a.lastBackupAt())
   })
 })

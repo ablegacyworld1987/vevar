@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../state'
 import { LANG_NAMES, t, type Lang } from '../../i18n'
-import { money, parseAmount } from '../format'
+import { dateLabel, money, parseAmount } from '../format'
 import { categoryName, todayISO } from '../engine'
 import { Vault, type StoredMessage } from '../../storage/vault'
 import type { AccountSubtype } from '../../ledger/types'
@@ -20,6 +20,10 @@ export function Settings() {
   const [pw, setPw] = useState('')
   const [restorePw, setRestorePw] = useState('')
   const [note, setNote] = useState('')
+  const [lastBackup, setLastBackup] = useState<string | null | undefined>(undefined)
+  useEffect(() => {
+    void vault.lastBackupAt().then(setLastBackup)
+  }, [vault])
   const [oldPin, setOldPin] = useState('')
   const [newPin, setNewPin] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
@@ -45,6 +49,9 @@ export function Settings() {
     if (pw.length < 6) return setNote(t(lang, 'setup.pinShort'))
     const blob = await vault.exportBackup(ledger, messages as unknown as StoredMessage[], settings, pw)
     download(`vevar-backup-${todayISO()}.vbk`, blob)
+    setLastBackup(await vault.lastBackupAt())
+    // a fresh backup also clears any "Later" on the reminder
+    if (settings.backupSnoozedUntil) setSettings({ ...settings, backupSnoozedUntil: undefined })
     setPw('')
     setNote('✓')
     checkBadges()
@@ -56,6 +63,7 @@ export function Settings() {
       const n = payload.snapshot.txns.filter((x) => x.status === 'posted').length
       if (!confirm(t(lang, 'set.restoreConfirm', { n }))) return
       replaceAll(await vault.replaceWith(payload))
+      setLastBackup(await vault.lastBackupAt())
       setNote(t(lang, 'set.restored'))
     } catch (e) {
       setNote((e as Error).message === 'wrong_password' ? t(lang, 'lock.wrong') : (e as Error).message)
@@ -170,11 +178,16 @@ export function Settings() {
         </button>
       </section>
 
-      <section className="card">
+      <section className="card" id="backup">
         <span className="label">{t(lang, 'set.backup')}</span>
         <p className="muted small">{t(lang, 'set.backupHelp')}</p>
+        {lastBackup !== undefined && (
+          <p className={`small last-backup ${lastBackup ? 'muted' : 'warn-text'}`}>
+            {lastBackup ? t(lang, 'bk.last', { date: dateLabel(todayISO(new Date(lastBackup)), lang, todayISO()) }) : t(lang, 'bk.lastNever')}
+          </p>
+        )}
         <div className="row2">
-          <input type="password" placeholder={t(lang, 'set.backupPassword')} value={pw} onChange={(e) => setPw(e.target.value)} aria-label={t(lang, 'set.backupPassword')} />
+          <input id="backup-password" type="password" placeholder={t(lang, 'set.backupPassword')} value={pw} onChange={(e) => setPw(e.target.value)} aria-label={t(lang, 'set.backupPassword')} />
           <button className="primary" onClick={exportBackup}>
             {t(lang, 'set.exportBackup')}
           </button>

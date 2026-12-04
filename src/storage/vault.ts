@@ -70,6 +70,8 @@ export interface Settings {
   /** The user's own UPI ID and name, added to WhatsApp reminders as a pay link. */
   upiId?: string
   upiName?: string
+  /** The backup reminder is hidden until this date (YYYY-MM-DD) after "Later". */
+  backupSnoozedUntil?: string
 }
 
 export const DEFAULT_SETTINGS: Settings = { lang: 'en', theme: 'auto', currency: 'INR' }
@@ -104,6 +106,8 @@ interface BackupPayload {
   settings: Settings
   /** Receipt photos, decrypted, as base64. Older backups have none. */
   receipts?: { id: string; data: string }[]
+  /** When the backup file was made (from the file, not the encrypted part). */
+  createdAt?: string
 }
 
 export class Vault {
@@ -313,7 +317,8 @@ export class Vault {
     if (file.format !== 'vevar-backup') throw new Error('not_a_backup')
     const k = await deriveKey(password, fromBase64(file.salt), file.iterations)
     try {
-      return await decryptJSON<BackupPayload>(k, { iv: fromBase64(file.iv), data: fromBase64(file.data).buffer })
+      const payload = await decryptJSON<BackupPayload>(k, { iv: fromBase64(file.iv), data: fromBase64(file.data).buffer })
+      return { ...payload, createdAt: file.createdAt }
     } catch {
       throw new Error('wrong_password')
     }
@@ -331,6 +336,8 @@ export class Vault {
     const ledger = Ledger.fromSnapshot(payload.snapshot)
     const settings = { ...DEFAULT_SETTINGS, ...payload.settings }
     await this.save(ledger, payload.messages, settings)
+    // the restored book is exactly what that file holds, so it counts as backed up then
+    if (payload.createdAt) await this.db.meta.put({ key: 'lastBackupAt', value: payload.createdAt })
     return { ledger, messages: payload.messages, settings }
   }
 

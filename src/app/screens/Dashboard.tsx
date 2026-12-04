@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { useApp } from '../state'
 import { available, categoryName, periodRange, todayISO } from '../engine'
 import { t } from '../../i18n'
@@ -7,9 +6,10 @@ import { BadgesCard } from './Badges'
 import { BudgetsCard } from './Budgets'
 import { DueCard } from './Due'
 import { GoalsCard } from './Goals'
+import { BackupBanner } from '../components/BackupBanner'
 
 export function Dashboard() {
-  const { ledger, lang, rev, vault, setTab } = useApp()
+  const { ledger, lang, setTab } = useApp()
   const today = todayISO()
   const [from, to] = periodRange('month', today)
   const tot = ledger.totals(from, to)
@@ -22,21 +22,9 @@ export function Dashboard() {
   const owe = ledger.totalYouOwe()
   const hasEntries = ledger.posted().some((x) => x.type !== 'opening')
 
-  const [backupDays, setBackupDays] = useState<number | null | undefined>(undefined)
-  useEffect(() => {
-    void vault.lastBackupAt().then((at) => setBackupDays(at ? Math.floor((Date.now() - Date.parse(at)) / 864e5) : null))
-  }, [vault, rev])
-
   return (
     <div className="page">
-      {hasEntries && backupDays !== undefined && (backupDays === null || backupDays >= 7) && (
-        <div className="banner warn">
-          <span>{backupDays === null ? t(lang, 'dash.backupNever') : t(lang, 'dash.backupOld', { days: backupDays })}</span>
-          <button className="link" onClick={() => setTab('settings')}>
-            {t(lang, 'dash.backupNow')}
-          </button>
-        </div>
-      )}
+      <BackupBanner />
 
       <section className="hero card">
         <span className="label">{t(lang, 'dash.available')}</span>

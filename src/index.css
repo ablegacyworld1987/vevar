@@ -1519,3 +1519,11 @@ a.link {
 /* grand total above the people list */
 .people-total .triple > div { gap: 2px; }
 .people-total .people-count { margin: 10px 0 0; text-align: center; }
+
+/* backup reminder */
+.backup-banner { flex-wrap: wrap; }
+.backup-banner .backup-actions { display: flex; gap: 14px; margin-left: auto; }
+.backup-banner .link.strong { font-weight: 600; }
+.chat-banner { margin: 10px 16px 0; }
+.last-backup { margin: 0; }
+.warn-text { color: var(--warn-ink); }
