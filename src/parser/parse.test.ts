@@ -27,16 +27,21 @@ describe('blueprint chat examples', () => {
     expect(ask).toBeUndefined()
   })
 
-  it('T18: Paid ₹2,000 to Ramesh asks loan vs payment, never posts silently', () => {
+  it('T18: Paid ₹2,000 to Ramesh is a loan to Ramesh', () => {
     const { draft, ask } = one('Paid ₹2,000 to Ramesh')
-    expect(draft.type).toBeUndefined()
-    expect(draft).toMatchObject({ amount: 200000, person: 'Ramesh' })
-    expect(ask?.reason).toBe('loan_or_payment')
-    expect(ask?.options).toContain('lend')
+    expect(draft).toMatchObject({ type: 'lend', amount: 200000, person: 'Ramesh' })
+    expect(ask).toBeUndefined()
   })
 
-  it('offers repayment first when you owe that person', () => {
-    expect(one('Gave 500 to Mahesh').ask?.options[0]).toBe('repay_out')
+  it('giving to someone you owe pays them back', () => {
+    // you owe Mahesh ₹1,000
+    expect(one('Gave 500 to Mahesh').draft).toMatchObject({ type: 'repay_out', amount: 50000, person: 'Mahesh' })
+  })
+
+  it('a name and an amount with no verb still asks', () => {
+    const { draft, ask } = one('7500 Jignesh Chhabhaya')
+    expect(draft.type).toBeUndefined()
+    expect(ask?.reason).toBe('loan_or_payment')
   })
 
   it('Borrowed ₹1,000 from Mahesh', () => {
@@ -184,5 +189,51 @@ describe('commands and questions', () => {
 
   it('Hindi question: इस महीने खाने पर कितना खर्च हुआ?', () => {
     expect(parse('इस महीने खाना पर कितना खर्च हुआ?', ctx)).toMatchObject({ kind: 'query', query: { q: 'spend', category: 'food' } })
+  })
+})
+
+describe('everyday chat with people and typos', () => {
+  it('Gujarati, Hindi and English "gave" is a loan to a new person, full name kept', () => {
+    for (const text of ['7500 jignesh chhabhaya ne aapya', 'jignesh chhabhaya ne 7500 aapya', 'Jignesh Chhabhaya ko 7500 diye', 'gave 7500 to Jignesh Chhabhaya'])
+      expect(one(text).draft, text).toMatchObject({ type: 'lend', amount: 750000, person: 'Jignesh Chhabhaya' })
+    expect(one('jignesh bhai ne 500 aapi').draft).toMatchObject({ type: 'lend', person: 'Jignesh Bhai' })
+  })
+
+  it('"took from" is borrowing, or being paid back by someone who owes you', () => {
+    expect(one('jignesh pase thi 2000 lidha').draft).toMatchObject({ type: 'borrow', amount: 200000, person: 'Jignesh' })
+    expect(one('Suresh se 2000 liye').draft).toMatchObject({ type: 'borrow', person: 'Suresh' })
+    // Ramesh owes ₹2,000
+    expect(one('ramesh pasethi 500 lidha').draft).toMatchObject({ type: 'repay_in', amount: 50000, person: 'Ramesh' })
+  })
+
+  it('Hindi "ne" means the person did it', () => {
+    // Ramesh gave you money: he was paying back
+    expect(one('Ramesh ne 500 diye').draft).toMatchObject({ type: 'repay_in', person: 'Ramesh' })
+    expect(one('Suresh ne 500 diye').draft).toMatchObject({ type: 'borrow', person: 'Suresh' })
+  })
+
+  it('giving more than you owe settles it and lends the rest', () => {
+    // you owe Mahesh ₹1,000
+    const { all } = one('Mahesh ne 3000 aapya')
+    expect(all).toMatchObject([
+      { type: 'repay_out', amount: 100000, person: 'Mahesh' },
+      { type: 'lend', amount: 200000, person: 'Mahesh' },
+    ])
+  })
+
+  it('a saved full name is found by its first name', () => {
+    const c: ParseContext = { ...ctx, people: [...ctx.people, { name: 'Jignesh Chhabhaya', aliases: [], receivable: 0, payable: 0 }] }
+    expect(one('jignesh ne 500 aapya', c).draft).toMatchObject({ type: 'lend', person: 'Jignesh Chhabhaya' })
+  })
+
+  it('category words with a typo', () => {
+    for (const text of ['500 patrol', 'patrol 500', 'pertol 300', 'disel 2000', '500 ma patrol puravyu'])
+      expect(one(text).draft, text).toMatchObject({ type: 'expense', category: 'fuel' })
+    expect(one('groceris 800').draft).toMatchObject({ type: 'expense', category: 'groceries' })
+  })
+
+  it('a person whose name looks like a word is not taken as a typo', () => {
+    // "Petra" is one letter from nothing, but a name next to "ne" is always a person
+    expect(one('Petra ne 500 aapya').draft).toMatchObject({ type: 'lend', person: 'Petra' })
   })
 })

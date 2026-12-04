@@ -1515,3 +1515,7 @@ a.link {
   margin: 0 3px 0 8px;
   vertical-align: -1px;
 }
+
+/* grand total above the people list */
+.people-total .triple > div { gap: 2px; }
+.people-total .people-count { margin: 10px 0 0; text-align: center; }

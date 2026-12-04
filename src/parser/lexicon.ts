@@ -4,7 +4,7 @@
  */
 
 export const CATEGORY_WORDS: Record<string, string[]> = {
-  fuel: ['petrol', 'diesel', 'fuel', 'cng', 'पेट्रोल', 'डीजल', 'પેટ્રોલ', 'ડીઝલ'],
+  fuel: ['petrol', 'diesel', 'fuel', 'cng', 'patrol', 'petrool', 'pertol', 'petral', 'diesal', 'disel', 'dijal', 'dizal', 'deasel', 'पेट्रोल', 'डीजल', 'પેટ્રોલ', 'ડીઝલ'],
   food: [
     'food', 'lunch', 'dinner', 'breakfast', 'restaurant', 'hotel', 'cafe', 'coffee', 'tea', 'chai', 'snacks', 'swiggy', 'zomato',
     'pizza', 'burger', 'biryani', 'party', 'drinks', 'beer',
@@ -50,7 +50,17 @@ export const WORDS = {
     'spent', 'spend', 'paid', 'pay', 'bought', 'buy', 'purchased', 'expense', 'kharch', 'kharcha', 'kharche', 'diya', 'diye', 'liya', 'liye', 'bhara',
     'खर्च', 'खर्चा', 'दिए', 'दिया', 'खरीदा', 'भरा', 'ખર્ચ', 'ખર્ચ્યા', 'આપ્યા', 'ચૂકવ્યા', 'ખરીદ્યું', 'ભર્યા', 'kharchya', 'aapya', 'apya', 'bharya',
   ],
-  give: ['gave', 'give', 'paid', 'sent', 'diya', 'diye', 'bheje', 'दिया', 'दिए', 'भेजे', 'આપ્યા', 'મોકલ્યા', 'aapya', 'apya'],
+  /** Money going to a person: with a name and no category this is a loan, or paying back what you owe. */
+  give: [
+    'gave', 'give', 'given', 'paid', 'sent', 'transferred', 'diya', 'diye', 'di', 'dia', 'de diya', 'de diye', 'de di', 'bheja', 'bheje',
+    'दिया', 'दिए', 'दी', 'दे दिए', 'दे दिया', 'भेजा', 'भेजे',
+    'આપ્યા', 'આપી', 'આપ્યો', 'આપ્યું', 'આપેલા', 'મોકલ્યા', 'aapya', 'apya', 'aapi', 'api', 'aapyo', 'apyo', 'aapyu', 'apyu', 'aapela', 'mokalya',
+  ],
+  /** Money coming from a person: borrowing, or them paying you back. */
+  take: [
+    'took', 'taken', 'take', 'liya', 'liye', 'li', 'le liye', 'le liya', 'लिया', 'लिए', 'ली', 'ले लिए', 'ले लिया',
+    'લીધા', 'લીધી', 'લીધો', 'લીધું', 'lidha', 'lidhi', 'lidho', 'lidhu', 'lidhaa',
+  ],
   transfer: ['transfer', 'transferred', 'moved', 'move'],
   withdraw: ['withdrew', 'withdraw', 'withdrawn', 'atm', 'nikale', 'nikala', 'निकाले', 'निकाला', 'ઉપાડ્યા'],
   deposit: ['deposited', 'deposit', 'jama kiya', 'jama kiye', 'जमा किए', 'जमा किया', 'જમા કર્યા'],
@@ -118,7 +128,7 @@ export const ACCOUNT_WORDS: Record<'cash' | 'upi' | 'card' | 'bank', string[]> =
 /** Words that are never a person's name. */
 export const NOT_NAMES = new Set([
   'i', 'me', 'my', 'mujhe', 'maine', 'mene', 'mera', 'meri', 'hum', 'we', 'it', 'him', 'her', 'them', 'the', 'a', 'an', 'for', 'on', 'in', 'at',
-  'rs', 'inr', 'rupees', 'today', 'yesterday', 'aaj', 'kal', 'bank', 'cash', 'upi', 'card', 'loan', 'friend', 'and', 'aur',
+  'rs', 'inr', 'rupees', 'today', 'yesterday', 'aaj', 'kal', 'aaje', 'kale', 'parso', 'mara', 'maro', 'mari', 'mare', 'hu', 'mai', 'main', 'tame', 'ma', 'mate', 'ke', 'ki', 'ka', 'na', 'no', 'ni', 'nu', 'che', 'chhe', 'hai', 'he', 'tha', 'thi', 'hata', 'hato', 'total', 'bank', 'cash', 'upi', 'card', 'loan', 'friend', 'and', 'aur',
   'मैंने', 'मुझे', 'मुझको', 'हमने', 'મેં', 'મને', 'અમે',
 ])
 
@@ -138,9 +148,11 @@ export const CURRENCY_WORDS = ['₹', 'rs.', 'rs', 'inr', 'rupees', 'rupee', 'ru
 /** Postpositions that follow a name: "Ramesh ko", "रमेश को", "રમેશ ને". */
 export const TO_MARKERS = ['ko', 'को', 'ને']
 /** Romanised Gujarati verbs: with these, "Ramesh ne" means "to Ramesh", not "Ramesh (did)". */
-export const GU_ROMAN_VERBS = ['aapya', 'apya', 'pacha', 'udhar aapya', 'malya', 'lidha']
+export const GU_ROMAN_VERBS = ['aapya', 'apya', 'aapi', 'api', 'aapyo', 'apyo', 'aapyu', 'apyu', 'aapela', 'mokalya', 'pacha', 'udhar aapya', 'malya', 'lidha', 'lidhi', 'lidho']
 export const FROM_MARKERS = ['se', 'से', 'પાસેથી', 'થી', 'pase', 'pasethi', 'thi']
-export const SUBJECT_MARKERS = ['ne', 'ने']
+export const SUBJECT_MARKERS = ['ne', 'ने', 'e', 'એ']
+/** Words after a first name that belong to it: "Jignesh bhai", "Neha ben". */
+export const HONORIFICS = ['bhai', 'ben', 'bhabhi', 'kaka', 'kaki', 'mama', 'mami', 'masi', 'ji', 'sir', 'madam', 'uncle', 'aunty', 'sheth', 'saheb', 'sahab', 'भाई', 'जी', 'ભાઈ', 'બેન']
 /** Gujarati writes postpositions joined to the name: "રમેશને", "મહેશપાસેથી". */
 export const GU_SUFFIXES = ['પાસેથી', 'ને', 'થી', 'નો', 'ની', 'ના']
 

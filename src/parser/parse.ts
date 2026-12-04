@@ -4,6 +4,7 @@ import {
   CURRENCY_WORDS,
   FROM_MARKERS,
   GU_ROMAN_VERBS,
+  HONORIFICS,
   GU_SUFFIXES,
   INCOME_CATEGORIES,
   MONTHS,
@@ -370,13 +371,44 @@ function findAmounts(low: string[], skip: Set<number>): number[] {
   return out
 }
 
-function findCategory(low: string[]): string | undefined {
+/** Edit distance where swapping two neighbouring letters counts as one change. */
+export function typoDistance(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)])
+  for (let j = 1; j <= b.length; j++) d[0][j] = j
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
+    }
+  return d[a.length][b.length]
+}
+
+/** Category words long enough to match with a typo ("patrol", "grocries", "medicin"). */
+const FUZZY_WORDS: { word: string; key: string }[] = Object.entries(CATEGORY_WORDS).flatMap(([key, words]) =>
+  words.filter((w) => !w.includes(' ') && w.length >= 5 && /^[a-z]+$/.test(w)).map((word) => ({ word, key })),
+)
+
+/** The category a message is about; `skip` are words already taken (a person's name), never matched loosely. */
+function findCategory(low: string[], skip: ReadonlySet<string> = new Set()): string | undefined {
   let best: { key: string; i: number } | undefined
   for (const [key, words] of Object.entries(CATEGORY_WORDS)) {
     const i = findAny(low, words)
     if (i >= 0 && (!best || i < best.i)) best = { key, i }
   }
-  return best?.key
+  if (best) return best.key
+  // nothing exact: allow one slip of the finger (two in long words)
+  for (const w of low) {
+    if (w.length < 5 || !/^[a-z]+$/.test(w) || isKeyword(w) || skip.has(w)) continue
+    let hit: { key: string; d: number } | undefined
+    for (const f of FUZZY_WORDS) {
+      if (Math.abs(f.word.length - w.length) > 2) continue
+      const d = typoDistance(w, f.word)
+      if (d <= (w.length >= 8 ? 2 : 1) && (!hit || d < hit.d)) hit = { key: f.key, d }
+    }
+    if (hit) return hit.key
+  }
+  return undefined
 }
 
 interface PersonHit {
@@ -404,18 +436,46 @@ function findPerson(low: string[], orig: string[], ctx: ParseContext): PersonHit
       if (i >= 0) return { name: p.name, index: i, role: roleAt(i, parts.length), known: true }
     }
   }
+  // ...or by first name alone, when only one of them has it: "Jignesh" for "Jignesh Chhabhaya"
+  const firsts = new Map<string, string[]>()
+  for (const p of ctx.people) {
+    const f = p.name.toLowerCase().split(/\s+/)[0]
+    if (f.length > 1 && p.name.includes(' ')) firsts.set(f, [...(firsts.get(f) ?? []), p.name])
+  }
+  for (const [f, names] of firsts) {
+    const i = low.indexOf(f)
+    if (i < 0 || names.length !== 1) continue
+    const len = HONORIFICS.includes(low[i + 1] ?? '') ? 2 : 1
+    return { name: names[0], index: i, role: roleAt(i, len), known: true }
+  }
   // 2. a new name, found by the words around it
   const candidate = (i: number) => {
     const w = low[i]
     return w !== undefined && !/\d/.test(w) && !isKeyword(w) && w.length > 1
   }
   const title = (i: number) => orig[i].charAt(0).toUpperCase() + orig[i].slice(1)
+  const titles = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => title(from + k)).join(' ')
   for (let i = 0; i < low.length; i++) {
-    if ((low[i] === 'to' || low[i] === 'from') && candidate(i + 1)) return { name: title(i + 1), index: i + 1, role: roleAt(i + 1, 1), known: false }
+    if ((low[i] === 'to' || low[i] === 'from') && candidate(i + 1)) {
+      // "to Jignesh Chhabhaya": a capitalised surname, or a "bhai", belongs to the name
+      let end = i + 1
+      if (candidate(end + 1) && (/^[A-Z]/.test(orig[end + 1]) || HONORIFICS.includes(low[end + 1]))) end++
+      else if (HONORIFICS.includes(low[end + 1] ?? '')) end++
+      return { name: titles(i + 1, end), index: i + 1, role: roleAt(i + 1, end - i), known: false }
+    }
   }
   for (let i = 1; i < low.length; i++) {
     const marker = [...TO_MARKERS, ...FROM_MARKERS, ...SUBJECT_MARKERS].includes(low[i])
-    if (marker && candidate(i - 1)) return { name: title(i - 1), index: i - 1, role: roleAt(i - 1, 1), known: false }
+    if (!marker) continue
+    // "Jignesh bhai ne", "Jignesh Chhabhaya ne": up to two words before the marker make the name
+    let end = i - 1
+    if (HONORIFICS.includes(low[end]) && candidate(end - 1)) {
+      const start = end - 1
+      return { name: titles(start, end), index: start, role: roleAt(start, end - start + 1), known: false }
+    }
+    if (!candidate(end)) continue
+    const start = candidate(end - 1) && !HONORIFICS.includes(low[end - 1]) ? end - 1 : end
+    return { name: titles(start, end), index: start, role: roleAt(start, end - start + 1), known: false }
   }
   // "Ramesh returned 500", "Mahesh paid back 300"
   const ri = findAny(low, WORDS.returned)
@@ -436,6 +496,15 @@ interface AccountMention {
   hint: AccountHint
   index: number
   side?: 'from' | 'to'
+}
+
+/** Which way money went with a person, from the verb and the word after the name; undefined when it can't be told. */
+function moneyDirection(low: string[], role: PersonHit['role']): 'out' | 'in' | undefined {
+  const gives = hasAny(low, WORDS.give)
+  const takes = hasAny(low, WORDS.take)
+  if (gives === takes) return undefined
+  if (gives) return role === 'subject' ? 'in' : role === 'from' ? undefined : 'out'
+  return role === 'subject' ? 'out' : role === 'to' ? undefined : 'in'
 }
 
 function findAccounts(low: string[], ctx: ParseContext): AccountMention[] {
@@ -546,8 +615,8 @@ function parseOne(text: string, ctx: ParseContext, dateOverride?: string): Parse
 
   if (!amounts.length) return { kind: 'unknown', lang }
   const amount = amounts[0]
-  const category = findCategory(low)
   const person = findPerson(low, orig, ctx)
+  const category = findCategory(low, new Set(person?.name.toLowerCase().split(/\s+/)))
   const accounts = findAccounts(low, ctx)
   const ctxPerson = person ? ctx.people.find((p) => p.name === person.name) : undefined
   const base: Draft = { amount, date: dateOverride ?? date, memo: text.trim() }
@@ -597,8 +666,25 @@ function parseOne(text: string, ctx: ParseContext, dateOverride?: string): Parse
     return txn({ type: 'income', category: incomeCategory ?? 'other_income' })
   }
 
-  // giving money to a person: never guess loan vs payment
+  // money to or from a person: the verb gives the direction; what is already owed says loan or paying back
   if (person && !category) {
+    const dir = moneyDirection(low, person.role)
+    if (dir) {
+      const owed = (dir === 'out' ? ctxPerson?.payable : ctxPerson?.receivable) ?? 0
+      const [repay, loan]: DraftType[] = dir === 'out' ? ['repay_out', 'lend'] : ['repay_in', 'borrow']
+      if (owed <= 0) return txn({ type: loan, person: person.name })
+      if (amount <= owed) return txn({ type: repay, person: person.name })
+      // more than was owed: settle it, and the rest is a new loan the other way
+      return {
+        kind: 'txns',
+        lang,
+        drafts: [
+          { ...base, account: single, type: repay, person: person.name, amount: owed },
+          { ...base, account: single, type: loan, person: person.name, amount: amount - owed },
+        ],
+      }
+    }
+    // no verb to go by ("7500 Jignesh"): ask
     const options: DraftType[] = ctxPerson && ctxPerson.payable > 0 ? ['repay_out', 'lend', 'expense'] : ['lend', 'repay_out', 'expense']
     return txn({ person: person.name }, { reason: 'loan_or_payment', options })
   }

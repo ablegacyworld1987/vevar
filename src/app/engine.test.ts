@@ -37,14 +37,25 @@ describe('conversation engine', () => {
     expect(ledger.balance(sbi.id)).toBe(3_000_000)
   })
 
-  it('asks loan vs payment, then posts the chosen loan', () => {
+  it('a name with no verb asks loan vs payment, then posts the chosen loan', () => {
     const { ledger, say, pick } = chat()
-    const ask = say('Paid 2000 to Ramesh') as AskMsg
+    const ask = say('2000 Ramesh') as AskMsg
     expect(ask.kind).toBe('ask')
     expect(ledger.posted()).toHaveLength(1) // only the opening balance
     pick(ask, 'lend')
     const r = ledger.findPerson('Ramesh')!
     expect(ledger.personBalance(r.id).receivable).toBe(200_000)
+  })
+
+  it('everyday Gujarati lending posts straight away and keeps one person', () => {
+    const { ledger, say } = chat()
+    expect(say('7500 jignesh chhabhaya ne aapya').kind).toBe('txn')
+    expect(say('jignesh ne 2000 aapya').kind).toBe('txn')
+    expect(say('jignesh pase thi 1500 lidha').kind).toBe('txn')
+    expect([...ledger.people.values()].map((p) => p.name)).toEqual(['Jignesh Chhabhaya'])
+    const j = ledger.findPerson('Jignesh Chhabhaya')!
+    // 7,500 + 2,000 lent, 1,500 paid back
+    expect(ledger.personBalance(j.id)).toMatchObject({ receivable: 800_000, payable: 0 })
   })
 
   it('over-repayment asks what the extra is', () => {

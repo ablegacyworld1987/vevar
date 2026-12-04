@@ -101,8 +101,33 @@ function People({ onOpen }: { onOpen: (id: string) => void }) {
         <AddFromContacts onOpen={onOpen} />
       </>
     )
+  // grand total: what everyone owes you, what you owe, and how many people each side
+  const owing = people.filter((x) => x.b.net > 0)
+  const owed = people.filter((x) => x.b.net < 0)
+  const toYou = owing.reduce((s, x) => s + x.b.net, 0)
+  const byYou = owed.reduce((s, x) => s - x.b.net, 0)
   return (
     <>
+    <section className="card people-total" aria-label={t(lang, 'ledger.total')}>
+      <div className="triple">
+        <div>
+          <span className="muted small">{t(lang, 'dash.owedToYou')}</span>
+          <span className={`num ${toYou ? 'tone-lent' : 'muted'}`}>{money(toYou, lang)}</span>
+          <span className="muted small">{t(lang, owing.length === 1 ? 'ledger.onePerson' : 'ledger.nPeople', { n: owing.length })}</span>
+        </div>
+        <div>
+          <span className="muted small">{t(lang, 'dash.youOwe')}</span>
+          <span className={`num ${byYou ? 'tone-out' : 'muted'}`}>{money(byYou, lang)}</span>
+          <span className="muted small">{t(lang, owed.length === 1 ? 'ledger.onePerson' : 'ledger.nPeople', { n: owed.length })}</span>
+        </div>
+        <div>
+          <span className="muted small">{t(lang, 'ledger.net')}</span>
+          <span className={`num ${toYou - byYou > 0 ? 'tone-lent' : toYou - byYou < 0 ? 'tone-out' : ''}`}>{money(Math.abs(toYou - byYou), lang)}</span>
+          <span className="muted small">{t(lang, toYou - byYou >= 0 ? 'ledger.netToYou' : 'ledger.netByYou')}</span>
+        </div>
+      </div>
+      <p className="muted small people-count">{t(lang, 'ledger.peopleCount', { open: owing.length + owed.length, all: people.length })}</p>
+    </section>
     <AddFromContacts onOpen={onOpen} />
     <ul className="list">
       {people.map(({ p, b }) => (
