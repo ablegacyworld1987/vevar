@@ -11,7 +11,8 @@ export type AccountKind =
   | 'payable' // you owe someone
   | 'equity' // opening balances
 
-export type AccountSubtype = 'cash' | 'bank' | 'upi' | 'wallet' | 'card'
+/** 'goal' is the pot holding money set aside for a savings goal; it is not a spending account. */
+export type AccountSubtype = 'cash' | 'bank' | 'upi' | 'wallet' | 'card' | 'goal'
 
 export interface Account {
   id: string
@@ -115,6 +116,7 @@ export interface LedgerSnapshot {
   /** Monthly spending limits in minor units, by expense category key, plus 'total'. */
   budgets?: Record<string, Minor>
   recurring?: Recurring[]
+  goals?: Goal[]
 }
 
 /** What a repeating rule posts each time: an expense, income or transfer, without its date. */
@@ -129,5 +131,16 @@ export interface Recurring extends Schedule {
   /** Next date to post on, YYYY-MM-DD. */
   next: string
   active: boolean
+  createdAt: string
+}
+
+/** A savings goal. The money saved sits in its own asset account (subtype 'goal'), moved there by transfers. */
+export interface Goal {
+  id: string
+  name: string
+  target: Minor
+  /** Optional date to reach it by (YYYY-MM-DD). */
+  deadline?: string
+  accountId: string
   createdAt: string
 }

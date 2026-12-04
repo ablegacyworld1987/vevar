@@ -6,6 +6,7 @@ import { money } from '../format'
 import { BadgesCard } from './Badges'
 import { BudgetsCard } from './Budgets'
 import { DueCard } from './Due'
+import { GoalsCard } from './Goals'
 
 export function Dashboard() {
   const { ledger, lang, rev, vault, setTab } = useApp()
@@ -70,6 +71,7 @@ export function Dashboard() {
       </section>
 
       {hasEntries && <DueCard />}
+      {hasEntries && <GoalsCard />}
       {hasEntries && <BudgetsCard />}
 
       {hasEntries && <BadgesCard />}

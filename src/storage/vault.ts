@@ -27,7 +27,7 @@ interface RecordRow {
   data: ArrayBuffer
 }
 
-type RecordKind = 'account' | 'person' | 'txn' | 'audit' | 'message' | 'settings' | 'budgets' | 'recurring'
+type RecordKind = 'account' | 'person' | 'txn' | 'audit' | 'message' | 'settings' | 'budgets' | 'recurring' | 'goal'
 
 interface MetaRow {
   key: string
@@ -210,6 +210,7 @@ export class Vault {
       else if (r.kind === 'settings') settings = { ...DEFAULT_SETTINGS, ...(v as Settings) }
       else if (r.kind === 'budgets') snap.budgets = v as Record<string, number>
       else if (r.kind === 'recurring') (snap.recurring ??= []).push(v as NonNullable<LedgerSnapshot['recurring']>[number])
+      else if (r.kind === 'goal') (snap.goals ??= []).push(v as NonNullable<LedgerSnapshot['goals']>[number])
     }
     // Many entries share a millisecond, so keep the order they were saved in.
     const order = (a: { at: string; seq?: unknown }, b: { at: string; seq?: unknown }) =>
@@ -230,6 +231,7 @@ export class Vault {
       ...s.people.map((v) => ({ id: `p:${v.id}`, kind: 'person' as const, value: v })),
       ...s.txns.map((v) => ({ id: `t:${v.id}`, kind: 'txn' as const, value: v })),
       ...(s.recurring ?? []).map((v) => ({ id: `r:${v.id}`, kind: 'recurring' as const, value: v })),
+      ...(s.goals ?? []).map((v) => ({ id: `g:${v.id}`, kind: 'goal' as const, value: v })),
       ...s.audit.map((v, seq) => ({ id: `u:${v.id}`, kind: 'audit' as const, value: { ...v, seq } })),
       ...messages.map((v, seq) => ({ id: `m:${v.id}`, kind: 'message' as const, value: { ...v, seq } })),
       { id: 'settings', kind: 'settings', value: settings },

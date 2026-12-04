@@ -53,6 +53,16 @@ export const WORDS = {
   transfer: ['transfer', 'transferred', 'moved', 'move'],
   withdraw: ['withdrew', 'withdraw', 'withdrawn', 'atm', 'nikale', 'nikala', 'निकाले', 'निकाला', 'ઉપાડ્યા'],
   deposit: ['deposited', 'deposit', 'jama kiya', 'jama kiye', 'जमा किए', 'जमा किया', 'જમા કર્યા'],
+  /** Savings goals. */
+  goal: ['goal', 'goals', 'savings goal', 'saving goal', 'save', 'saving', 'bachana', 'bachat', 'बचाना', 'बचत', 'लक्ष्य', 'lakshya', 'બચત', 'બચાવવા', 'ધ્યેય', 'lakshy'],
+  goalIn: [
+    'saved', 'save', 'add', 'added', 'put', 'deposit', 'deposited', 'set aside', 'moved', 'move', 'transfer', 'transferred',
+    'jama', 'daala', 'daale', 'dala', 'dale', 'bachaye', 'bachaya', 'जमा', 'डाले', 'डाला', 'बचाए', 'बचाया', 'જમા', 'નાખ્યા', 'બચાવ્યા', 'muke', 'mukya', 'મૂક્યા',
+  ],
+  goalOut: [
+    'took', 'take', 'taken', 'took out', 'withdraw', 'withdrew', 'withdrawn', 'used', 'nikala', 'nikale', 'nikaale', 'nikal',
+    'निकाले', 'निकाला', 'ઉપાડ્યા', 'upadya', 'kadhya', 'કાઢ્યા',
+  ],
   /** Due dates: "Ramesh due 15 Dec", "Ramesh 15 tarikh tak dega", "what's due?" */
   due: [
     'due', 'due date', 'return by', 'pay by', 'give by', 'pay back by', 'till', 'until', 'deadline', 'upcoming', 'coming up',

@@ -5,7 +5,7 @@ import { dueDigest, runRecurring, type BadgeMsg, type ChatMsg } from './engine'
 import { badges } from './badges'
 import type { Lang } from '../i18n'
 
-export type Tab = 'chat' | 'dashboard' | 'ledger' | 'reports' | 'settings' | 'badges' | 'budgets' | 'due'
+export type Tab = 'chat' | 'dashboard' | 'ledger' | 'reports' | 'settings' | 'badges' | 'budgets' | 'due' | 'goals'
 
 interface AppState {
   vault: Vault

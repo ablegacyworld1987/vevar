@@ -52,6 +52,7 @@ export function parseContext(ledger: Ledger, today: string): ParseContext {
       return { name: p.name, aliases: p.aliases, receivable: b.receivable, payable: b.payable }
     }),
     accounts: ledger.moneyAccounts().map((a) => ({ name: a.name, subtype: a.subtype })),
+    goals: [...ledger.goals.values()].map((g) => ({ name: g.name })),
   }
 }
 
@@ -102,6 +103,11 @@ export function draftToIntent(ledger: Ledger, d: Draft, type: DraftType): Intent
       return { ...base, type, categoryAccountId: cat.id, accountId: resolveAccount(ledger, d.account, fallback).id }
     }
     case 'transfer': {
+      const goal = d.goal ? ledger.findGoal(d.goal) : undefined
+      if (goal) {
+        const from = resolveAccount(ledger, d.from ?? d.account, () => bySubtype(ledger, 'bank', 'upi', 'cash'))
+        return { ...base, type, fromId: from.id, toId: goal.accountId }
+      }
       const money = ledger.moneyAccounts()
       const to = resolveAccount(ledger, d.to, () => money.find((a) => a.subtype === 'cash') ?? money[0])
       const from = resolveAccount(ledger, d.from, () => money.find((a) => a.id !== to.id && a.subtype !== 'cash') ?? money.find((a) => a.id !== to.id) ?? to)
@@ -187,6 +193,103 @@ export function remind(ledger: Ledger, name: string | undefined, lang: Lang): Tu
   const net = ledger.personBalance(p.id).net
   if (net === 0) return { changed: false, messages: [info(t(lang, 'wa.settled', { name: p.name }))] }
   return { changed: false, messages: [{ ...info(personLine(ledger, p.id, lang)), wa: p.id }] }
+}
+
+// ---------------------------------------------------------------- savings goals
+
+type ParsedGoalNew = Extract<ReturnType<typeof parse>, { kind: 'goal_new' }>
+type ParsedGoalMove = Extract<ReturnType<typeof parse>, { kind: 'goal_move' }>
+
+/** Months of saving left before the deadline, counting this one: 4 from 4 Dec to 31 Mar. At least 1. */
+function monthsLeft(today: string, deadline: string): number {
+  return Math.max(1, Math.ceil(daysBetween(today, deadline) / 30.44))
+}
+
+export interface GoalStatus {
+  id: string
+  name: string
+  target: number
+  saved: number
+  left: number
+  /** 0–100, rounded down. */
+  pct: number
+  deadline?: string
+  /** To save each month to make the deadline (rounded up to a rupee); undefined when done or no deadline. */
+  perMonth?: number
+  late: boolean
+}
+
+export function goalStatus(ledger: Ledger, goalId: string, today = todayISO()): GoalStatus {
+  const g = ledger.goals.get(goalId)!
+  const saved = ledger.goalSaved(g.id)
+  const left = Math.max(0, g.target - saved)
+  const late = !!g.deadline && g.deadline < today && left > 0
+  const perMonth = g.deadline && left > 0 && !late ? Math.ceil(left / monthsLeft(today, g.deadline) / 100) * 100 : undefined
+  return { id: g.id, name: g.name, target: g.target, saved, left, pct: Math.min(100, Math.floor((saved / g.target) * 100)), deadline: g.deadline, perMonth, late }
+}
+
+/** All goals, unfinished first, then by how close they are. */
+export function goalStatuses(ledger: Ledger, today = todayISO()): GoalStatus[] {
+  return [...ledger.goals.values()].map((g) => goalStatus(ledger, g.id, today)).sort((a, b) => Number(a.left === 0) - Number(b.left === 0) || b.pct - a.pct)
+}
+
+function goalLine(s: GoalStatus, lang: Lang, today: string): string {
+  if (s.left === 0) return t(lang, 'goal.done', { name: s.name, amount: money(s.target, lang) })
+  const base = t(lang, 'goal.progress', { name: s.name, saved: money(s.saved, lang), target: money(s.target, lang), pct: s.pct, left: money(s.left, lang) })
+  if (s.late) return `${base} ${t(lang, 'goal.late', { date: dateLabel(s.deadline!, lang, today) })}`
+  if (s.perMonth) return `${base} ${t(lang, 'goal.perMonth', { amount: money(s.perMonth, lang), date: dateLabel(s.deadline!, lang, today) })}`
+  return base
+}
+
+function goalNew(ledger: Ledger, r: ParsedGoalNew, lang: Lang, today: string): Turn {
+  if (!r.name) return { changed: false, messages: [info(t(lang, 'goal.needName'))] }
+  if (ledger.findGoal(r.name)) return { changed: false, messages: [info(t(lang, 'goal.exists', { name: r.name }))] }
+  const g = ledger.addGoal(r.name, r.target, r.deadline && r.deadline > today ? r.deadline : undefined)
+  const s = goalStatus(ledger, g.id, today)
+  const vars = { name: g.name, amount: money(g.target, lang) }
+  const head = s.perMonth
+    ? t(lang, 'goal.createdBy', { ...vars, date: dateLabel(s.deadline!, lang, today), perMonth: money(s.perMonth, lang) })
+    : t(lang, 'goal.created', vars)
+  return { changed: true, messages: [info(`${head} ${t(lang, 'goal.howToAdd', { name: g.name })}`)] }
+}
+
+const MILESTONES = [25, 50, 75, 100]
+
+function goalMove(ledger: Ledger, r: ParsedGoalMove, lang: Lang, today: string): Turn {
+  const g = ledger.findGoal(r.goal)
+  if (!g) return { changed: false, messages: [info(t(lang, 'goal.needName'))] }
+  const before = goalStatus(ledger, g.id, today)
+  if (r.out && r.amount > before.saved)
+    return { changed: false, messages: [info(t(lang, 'goal.notEnough', { name: g.name, saved: money(before.saved, lang) }))] }
+  const other = resolveAccount(ledger, r.account, () => bySubtype(ledger, 'bank', 'upi', 'cash'))
+  let txn: Txn
+  try {
+    txn = ledger.post({
+      type: 'transfer',
+      amount: r.amount,
+      date: r.date,
+      memo: r.memo,
+      fromId: r.out ? g.accountId : other.id,
+      toId: r.out ? other.id : g.accountId,
+    })
+  } catch (e) {
+    return { changed: false, messages: [info(t(lang, 'chat.error', { msg: (e as Error).message }))] }
+  }
+  const after = goalStatus(ledger, g.id, today)
+  const crossed = r.out ? undefined : MILESTONES.filter((m) => before.pct < m && after.pct >= m).pop()
+  const cheer = crossed === 100 ? '' : crossed ? `${t(lang, `goal.m${crossed}`)} ` : ''
+  return {
+    changed: true,
+    messages: [{ id: uid(), at: stamp(), role: 'app', kind: 'txn', txnIds: [txn.id] }, info(`${cheer}${goalLine(after, lang, today)}`)],
+  }
+}
+
+function goalList(ledger: Ledger, name: string | undefined, lang: Lang, today: string): Turn {
+  const g = name ? ledger.findGoal(name) : undefined
+  if (g) return { changed: false, messages: [info(goalLine(goalStatus(ledger, g.id, today), lang, today))] }
+  const all = goalStatuses(ledger, today)
+  if (!all.length) return { changed: false, messages: [info(t(lang, 'goal.none'))] }
+  return { changed: false, messages: all.map((s) => info(goalLine(s, lang, today))) }
 }
 
 // ---------------------------------------------------------------- due dates
@@ -464,6 +567,9 @@ export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: 
   if (r.kind === 'remind') return remind(ledger, r.person, replyLang)
   if (r.kind === 'set_due') return setDue(ledger, r.person, r.date, replyLang, today)
   if (r.kind === 'due_list') return dueList(ledger, replyLang, today)
+  if (r.kind === 'goal_new') return goalNew(ledger, r, replyLang, today)
+  if (r.kind === 'goal_move') return goalMove(ledger, r, replyLang, today)
+  if (r.kind === 'goal_list') return goalList(ledger, r.goal, replyLang, today)
   if (r.kind === 'recurring_unclear') return { changed: false, messages: [info(t(replyLang, 'rec.unclear'))] }
   if (r.kind === 'set_recurring') {
     const rec = r
@@ -475,7 +581,7 @@ export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: 
 function respondTo(
   ledger: Ledger,
   history: ChatMsg[],
-  r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' | 'set_recurring' | 'recurring_unclear' | 'remind' | 'set_due' | 'due_list' }>,
+  r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' | 'set_recurring' | 'recurring_unclear' | 'remind' | 'set_due' | 'due_list' | 'goal_new' | 'goal_move' | 'goal_list' }>,
   replyLang: Lang,
   today: string,
 ): Turn {

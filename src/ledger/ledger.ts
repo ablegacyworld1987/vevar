@@ -1,4 +1,4 @@
-import type { Account, AccountKind, AccountSubtype, AuditEntry, Intent, Line, LedgerSnapshot, Minor, Person, Recurring, RecurringIntent, Txn } from './types'
+import type { Account, AccountKind, AccountSubtype, AuditEntry, Goal, Intent, Line, LedgerSnapshot, Minor, Person, Recurring, RecurringIntent, Txn } from './types'
 import { firstOnOrAfter, nextAfter, type Schedule } from './schedule'
 
 export class LedgerError extends Error {
@@ -75,6 +75,7 @@ export class Ledger {
   budgets = new Map<string, Minor>()
   /** Repeating entries, by id. */
   recurring = new Map<string, Recurring>()
+  goals = new Map<string, Goal>()
 
   /** A fresh book with default categories, an equity account and a Cash account. */
   static create(): Ledger {
@@ -93,6 +94,7 @@ export class Ledger {
     l.audit = s.audit.map((a) => ({ ...a }))
     for (const [k, v] of Object.entries(s.budgets ?? {})) l.budgets.set(k, v)
     for (const r of s.recurring ?? []) l.recurring.set(r.id, { ...r, intent: { ...r.intent } })
+    for (const g of s.goals ?? []) l.goals.set(g.id, { ...g })
     return l
   }
 
@@ -101,6 +103,7 @@ export class Ledger {
       version: 1,
       accounts: [...this.accounts.values()],
       people: [...this.people.values()],
+      goals: [...this.goals.values()],
       txns: [...this.txns.values()],
       audit: [...this.audit],
       budgets: Object.fromEntries(this.budgets),
@@ -125,8 +128,61 @@ export class Ledger {
     return this.categoryAccount('opening')
   }
 
+  /** Accounts money is spent from or paid into: cash, bank, UPI, wallets, cards. Not savings-goal pots. */
   moneyAccounts(): Account[] {
-    return [...this.accounts.values()].filter((a) => (a.kind === 'asset' || a.kind === 'liability') && !a.archived)
+    return [...this.accounts.values()].filter((a) => (a.kind === 'asset' || a.kind === 'liability') && a.subtype !== 'goal' && !a.archived)
+  }
+
+  // ---------- savings goals ----------
+
+  addGoal(name: string, target: Minor, deadline?: string): Goal {
+    const n = name.trim()
+    if (!n) throw new LedgerError('invalid_goal', 'A goal needs a name')
+    if (!Number.isInteger(target) || target <= 0) throw new LedgerError('invalid_goal', 'A goal needs an amount')
+    if (this.findGoal(n)) throw new LedgerError('goal_exists', 'There is already a goal with this name')
+    const acc = this.addAccount({ name: n, kind: 'asset', subtype: 'goal' })
+    const g: Goal = { id: uid(), name: n, target, accountId: acc.id, createdAt: now(), ...(deadline ? { deadline } : {}) }
+    this.goals.set(g.id, g)
+    return g
+  }
+
+  findGoal(name: string): Goal | undefined {
+    const n = name.trim().toLowerCase()
+    for (const g of this.goals.values()) if (g.name.toLowerCase() === n) return g
+    return undefined
+  }
+
+  goalSaved(goalId: string): Minor {
+    const g = this.goals.get(goalId)
+    return g ? this.balance(g.accountId) : 0
+  }
+
+  updateGoal(goalId: string, change: { name?: string; target?: Minor; deadline?: string | null }): Goal {
+    const g = this.goals.get(goalId)
+    if (!g) throw new LedgerError('no_goal', 'Unknown goal')
+    if (change.target !== undefined) {
+      if (!Number.isInteger(change.target) || change.target <= 0) throw new LedgerError('invalid_goal', 'A goal needs an amount')
+      g.target = change.target
+    }
+    if (change.name !== undefined) {
+      const n = change.name.trim()
+      const other = this.findGoal(n)
+      if (!n || (other && other.id !== g.id)) throw new LedgerError('invalid_goal', 'Choose another name')
+      g.name = n
+      this.accounts.get(g.accountId)!.name = n
+    }
+    if (change.deadline === null) delete g.deadline
+    else if (change.deadline) g.deadline = change.deadline
+    return g
+  }
+
+  /** Deletes a goal. Its money must be taken out first, so nothing is lost; its past entries stay in the history. */
+  removeGoal(goalId: string): void {
+    const g = this.goals.get(goalId)
+    if (!g) return
+    if (this.goalSaved(goalId) !== 0) throw new LedgerError('goal_not_empty', 'Take the money out of this goal first')
+    this.accounts.get(g.accountId)!.archived = true
+    this.goals.delete(goalId)
   }
 
   findPerson(name: string): Person | undefined {

@@ -40,6 +40,8 @@ export interface Draft {
   account?: AccountHint
   from?: AccountHint
   to?: AccountHint
+  /** For a transfer into a savings goal: the goal's name. */
+  goal?: string
   memo: string
 }
 
@@ -72,12 +74,19 @@ export type ParseResult =
   | { kind: 'set_due'; lang: Lang; person: string; date?: string }
   /** "What's due?": list what's coming up. */
   | { kind: 'due_list'; lang: Lang }
+  /** A new savings goal. No name means the user still has to say what it is for. */
+  | { kind: 'goal_new'; lang: Lang; name?: string; target: number; deadline?: string }
+  /** Money into (out: false) or out of (out: true) an existing goal. */
+  | { kind: 'goal_move'; lang: Lang; goal: string; amount: number; out: boolean; account?: AccountHint; date: string; memo: string }
+  /** How goals stand; one goal if named. */
+  | { kind: 'goal_list'; lang: Lang; goal?: string }
   | { kind: 'unknown'; lang: Lang }
 
 export interface ParseContext {
   /** ISO date YYYY-MM-DD */
   today: string
   people: { name: string; aliases: string[]; receivable: number; payable: number }[]
+  goals?: { name: string }[]
   accounts: { name: string; subtype?: string }[]
 }
 
@@ -248,6 +257,84 @@ function findDueDate(low: string[], today: string): { date?: string; used: Set<n
   return { used }
 }
 
+const MONTH_UNITS = ['month', 'months', 'mahine', 'mahina', 'mahino', 'महीने', 'महीना', 'महीनों', 'મહિના', 'મહિનામાં', 'mahinama']
+const GOAL_FILLER = new Set([
+  'for', 'a', 'an', 'my', 'to', 'by', 'of', 'the', 'in', 'i', 'want', 'need', 'set', 'create', 'make', 'start', 'before', 'within',
+  'ke', 'liye', 'lie', 'ka', 'ki', 'ko', 'hai', 'he', 'me', 'mein', 'karna', 'karne', 'mate', 'maate', 'che', 'chhe',
+  'के', 'लिए', 'का', 'की', 'को', 'है', 'में', 'करना', 'માટે', 'છે', 'માં', 'કરવા',
+  'up', 'some', 'money', 'paise', 'paisa', 'पैसे', 'પૈસા',
+])
+
+/** The longest known goal name in the message. */
+function findGoalName(low: string[], ctx: ParseContext): string | undefined {
+  let best: { name: string; len: number } | undefined
+  for (const g of ctx.goals ?? []) {
+    const parts = g.name.toLowerCase().split(/\s+/)
+    if (find(low, parts.join(' ')) >= 0 && (!best || parts.length > best.len)) best = { name: g.name, len: parts.length }
+  }
+  return best?.name
+}
+
+/** A goal's deadline: a date ("by 15 March"), a month alone ("by March" = its last day) or "in 6 months". */
+function findGoalDeadline(low: string[], today: string): { deadline?: string; used: Set<number> } {
+  const due = findDueDate(low, today)
+  if (due.date && due.date !== today) return { deadline: due.date, used: due.used }
+  const used = new Set<number>()
+  const [y, m] = today.split('-').map(Number)
+  const monthEnd = (yy: number, mm: number) => new Date(Date.UTC(yy, mm, 0)).toISOString().slice(0, 10)
+  for (let i = 0; i < low.length; i++) {
+    const mon = MONTHS[low[i]]
+    if (mon && !/^\d/.test(low[i - 1] ?? '') && !/^\d{1,2}$/.test(low[i + 1] ?? '')) {
+      used.add(i)
+      const yy = /^20\d\d$/.test(low[i + 1] ?? '') ? (used.add(i + 1), Number(low[i + 1])) : mon < m ? y + 1 : y
+      return { deadline: monthEnd(yy, mon), used }
+    }
+    if (/^\d{1,2}$/.test(low[i]) && MONTH_UNITS.includes(low[i + 1] ?? '')) {
+      used.add(i).add(i + 1)
+      return { deadline: monthEnd(y, m + Number(low[i])), used }
+    }
+  }
+  return { used }
+}
+
+/**
+ * Savings goals: "save 50000 for Goa trip by March", "saved 2000 for Goa trip", "took 1000 from Goa trip", "goals?".
+ * Money words with a known goal's name move money; goal words with an amount and a new name create a goal.
+ */
+function parseGoal(text: string, low: string[], orig: string[], ctx: ParseContext, lang: Lang): ParseResult | undefined {
+  const known = findGoalName(low, ctx)
+  const isGoalTalk = hasAny(low, WORDS.goal)
+  if (!known && !isGoalTalk) return undefined
+  const { date, used: dateUsed } = findDate(low, ctx.today)
+  if (known) {
+    const amounts = findAmounts(low, dateUsed)
+    const out = hasAny(low, WORDS.goalOut)
+    if (amounts.length && (out || hasAny(low, WORDS.goalIn) || isGoalTalk)) {
+      const acc = findAccounts(low, ctx)[0]?.hint
+      return { kind: 'goal_move', lang, goal: known, amount: amounts[0], out, account: acc, date, memo: text.trim() }
+    }
+    if (!amounts.length) return { kind: 'goal_list', lang, goal: known }
+    return undefined
+  }
+  // "transfer 5000 to savings account" names an account, not a goal
+  if (findAccounts(low, ctx).length && !hasAny(low, ['goal', 'goals'])) return undefined
+  const { deadline, used } = findGoalDeadline(low, ctx.today)
+  const amounts = findAmounts(low, used)
+  if (!amounts.length) return text.trim().endsWith('?') || low.length <= 3 ? { kind: 'goal_list', lang } : undefined
+  // the name is what is left once the amount, the date and the goal words are taken out
+  const skip = new Set(used)
+  low.forEach((w, i) => {
+    if (/^[\d.,₹]+[kKlL]?$/.test(w) || MULTIPLIERS[w] || CURRENCY_WORDS.includes(w) || GOAL_FILLER.has(w) || MONTH_UNITS.includes(w)) skip.add(i)
+  })
+  for (const phrase of [...WORDS.goal, ...WORDS.goalIn, ...WORDS.due]) {
+    const parts = phrase.split(' ')
+    const i = find(low, phrase)
+    if (i >= 0) for (let j = 0; j < parts.length; j++) skip.add(i + j)
+  }
+  const name = orig.filter((_, i) => !skip.has(i)).join(' ').trim()
+  return { kind: 'goal_new', lang, name: name ? name.charAt(0).toUpperCase() + name.slice(1) : undefined, target: Math.max(...amounts), deadline }
+}
+
 /** All amounts in the sentence, in minor units, in order. */
 function findAmounts(low: string[], skip: Set<number>): number[] {
   const out: number[] = []
@@ -402,6 +489,9 @@ function parseOne(text: string, ctx: ParseContext, dateOverride?: string): Parse
     if (amounts.length && !text.trim().endsWith('?')) return { kind: 'set_budget', lang, amount: amounts[0], category }
     return { kind: 'query', lang, query: { q: 'budget' } }
   }
+
+  const goal = parseGoal(text, low, orig, ctx, lang)
+  if (goal) return goal
 
   // due dates: "Ramesh due 15 Dec", "Ramesh 15 tarikh tak dega", "what's due?"
   if (hasAny(low, WORDS.due)) {
@@ -565,6 +655,9 @@ function parseRecurring(text: string, ctx: ParseContext): ParseResult | undefine
   const lang = detectLang(text)
   const rest = orig.filter((_, i) => !rec.used.has(i)).join(' ')
   const r = parseOne(rest, ctx)
+  // "save 5000 every month for Goa trip": a repeating transfer into the goal
+  if (r.kind === 'goal_move' && !r.out)
+    return { kind: 'set_recurring', lang, draft: { type: 'transfer', amount: r.amount, date: ctx.today, goal: r.goal, from: r.account, memo: text.trim() }, freq: rec.freq, day: rec.day }
   if (r.kind !== 'txns' || r.drafts.length !== 1) return { kind: 'recurring_unclear', lang }
   // "gym 1000 monthly": an amount with no known word is most likely a bill, so default to spending.
   const d = r.ask?.reason === 'what_type' ? { ...r.drafts[0], type: 'expense' as const, category: 'other' } : r.drafts[0]

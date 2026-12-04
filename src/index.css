@@ -1176,3 +1176,28 @@ a.link {
   display: inline-flex;
   align-items: center;
 }
+
+/* ---------- savings goals ---------- */
+.goal-bar > div {
+  background: var(--primary);
+}
+.goal-bar.done > div {
+  background: var(--in);
+}
+.goal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.goal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.goal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}

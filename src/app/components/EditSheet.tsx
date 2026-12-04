@@ -22,6 +22,8 @@ export function EditSheet({ txnId, onClose }: { txnId: string; onClose: () => vo
   if (!txn || !intent) return null
 
   const money_accounts = ledger.moneyAccounts()
+  // a transfer can also go into or out of a savings goal
+  const transfer_accounts = [...money_accounts, ...[...ledger.goals.values()].map((g) => ledger.accounts.get(g.accountId)!)]
   const catKind = txn.type === 'income' ? 'income' : 'expense'
   const cats = [...ledger.accounts.values()].filter((a) => a.kind === catKind && a.category !== 'bad_debt')
   const versions = (() => {
@@ -101,7 +103,7 @@ export function EditSheet({ txnId, onClose }: { txnId: string; onClose: () => vo
             <label className="field">
               <span>{t(lang, 'edit.from')}</span>
               <select value={from} onChange={(e) => setFrom(e.target.value)}>
-                {money_accounts.map((a) => (
+                {transfer_accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
                   </option>
@@ -111,7 +113,7 @@ export function EditSheet({ txnId, onClose }: { txnId: string; onClose: () => vo
             <label className="field">
               <span>{t(lang, 'edit.to')}</span>
               <select value={to} onChange={(e) => setTo(e.target.value)}>
-                {money_accounts.map((a) => (
+                {transfer_accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
                   </option>

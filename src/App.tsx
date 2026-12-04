@@ -10,6 +10,7 @@ import { Settings } from './app/screens/Settings'
 import { Badges } from './app/screens/Badges'
 import { Budgets } from './app/screens/Budgets'
 import { Due } from './app/screens/Due'
+import { Goals } from './app/screens/Goals'
 import { t, type Lang } from './i18n'
 
 const vault = new Vault()
@@ -87,7 +88,7 @@ function Shell() {
           <span>Vevar</span>
         </div>
         {TABS.map((x) => (
-          <button key={x.id} className={`nav-item ${tab === x.id || ((tab === 'badges' || tab === 'budgets' || tab === 'due') && x.id === 'dashboard') ? 'on' : ''}`} aria-current={tab === x.id || ((tab === 'badges' || tab === 'budgets' || tab === 'due') && x.id === 'dashboard') ? 'page' : undefined} onClick={() => setTab(x.id)}>
+          <button key={x.id} className={`nav-item ${tab === x.id || ((tab === 'badges' || tab === 'budgets' || tab === 'due' || tab === 'goals') && x.id === 'dashboard') ? 'on' : ''}`} aria-current={tab === x.id || ((tab === 'badges' || tab === 'budgets' || tab === 'due' || tab === 'goals') && x.id === 'dashboard') ? 'page' : undefined} onClick={() => setTab(x.id)}>
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
               <path d={x.icon} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />
             </svg>
@@ -105,6 +106,7 @@ function Shell() {
         {tab === 'badges' && <Badges />}
         {tab === 'budgets' && <Budgets />}
         {tab === 'due' && <Due />}
+        {tab === 'goals' && <Goals />}
       </main>
     </div>
   )
