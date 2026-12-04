@@ -92,7 +92,7 @@ function People({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 function PersonDetail(props: { personId: string; onBack: () => void; onEdit: (id: string) => void; editing: string | null; closeEdit: () => void }) {
-  const { ledger, lang } = useApp()
+  const { ledger, lang, settings } = useApp()
   const p = ledger.people.get(props.personId)!
   const txns = ledger.posted().filter((x) => x.personId === p.id)
   const recvId = ledger.personAccount(p.id, 'receivable').id
@@ -131,6 +131,7 @@ function PersonDetail(props: { personId: string; onBack: () => void; onEdit: (id
       <section className="card">
         <PhoneField personId={p.id} />
         {ledger.personBalance(p.id).net !== 0 && <p className="muted small">{t(lang, 'wa.note')}</p>}
+        {ledger.personBalance(p.id).net > 0 && !settings.upiId && <p className="muted small">{t(lang, 'wa.addUpi')}</p>}
       </section>
       <span className="label">{t(lang, 'ledger.loans')}</span>
       {[...rows].reverse().map(({ x, running: r }) => (

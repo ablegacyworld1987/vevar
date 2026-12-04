@@ -67,6 +67,9 @@ export interface Settings {
   currency: string
   /** Badges the person has already been told about. */
   seenBadges?: string[]
+  /** The user's own UPI ID and name, added to WhatsApp reminders as a pay link. */
+  upiId?: string
+  upiName?: string
 }
 
 export const DEFAULT_SETTINGS: Settings = { lang: 'en', theme: 'auto', currency: 'INR' }

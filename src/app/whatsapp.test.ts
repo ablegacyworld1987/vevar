@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Ledger } from '../ledger/ledger'
 import { parse } from '../parser/parse'
-import { normalisePhone, reminderText, showPhone, whatsappLink } from './whatsapp'
+import { normalisePhone, payLink, reminderText, showPhone, validUpi, whatsappLink } from './whatsapp'
 import { respond, type ChatMsg, type InfoMsg } from './engine'
 
 const TODAY = '2026-12-04'
@@ -93,5 +93,43 @@ describe('remind in chat', () => {
 
   it('an amount still means an entry, not a reminder', () => {
     expect(parse('whatsapp recharge 299', ctx).kind).not.toBe('remind')
+  })
+})
+
+describe('UPI pay links', () => {
+  const pay = { upiId: 'asha@okaxis', name: 'Asha Patel', page: 'https://example.github.io/vevar/pay.html' }
+
+  it.each([
+    ['asha@okaxis', true],
+    ['9876543210@ybl', true],
+    ['asha.p-1_x@paytm', true],
+    ['asha', false],
+    ['@okaxis', false],
+    ['asha@', false],
+    ['a sha@okaxis', false],
+  ])('%s is a UPI ID: %s', (id, ok) => {
+    expect(validUpi(id)).toBe(ok)
+  })
+
+  it('puts the details after # so they never reach a server', () => {
+    const link = payLink(pay, 200_050, 'hi')
+    const url = new URL(link)
+    expect(url.origin + url.pathname).toBe(pay.page)
+    expect(url.search).toBe('')
+    const q = new URLSearchParams(url.hash.slice(1))
+    expect(Object.fromEntries(q)).toEqual({ pa: 'asha@okaxis', am: '2000.50', l: 'hi', pn: 'Asha Patel' })
+  })
+
+  it('adds the pay link only to reminders for money owed to you', () => {
+    const { ledger, say } = setup()
+    say('Lent 2000 to Ramesh')
+    say('borrowed 500 from Mahesh')
+    const r = ledger.findPerson('Ramesh')!
+    const text = reminderText(ledger, r.id, 'en', pay)!
+    expect(text).toContain('Pay by UPI: https://example.github.io/vevar/pay.html#pa=asha%40okaxis&am=2000.00&l=en&pn=Asha+Patel')
+    expect(text).toContain('UPI ID: asha@okaxis')
+    expect(reminderText(ledger, ledger.findPerson('Mahesh')!.id, 'en', pay)).not.toContain('UPI')
+    expect(reminderText(ledger, r.id, 'en', { ...pay, upiId: 'nonsense' })).not.toContain('UPI')
+    expect(decodeURIComponent(whatsappLink(ledger, r.id, 'en', pay)!)).toContain('pay.html#pa=asha')
   })
 })

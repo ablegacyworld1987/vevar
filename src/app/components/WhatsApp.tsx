@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, type KeyboardEvent } from 'react'
 import { useApp } from '../state'
-import { normalisePhone, showPhone, whatsappLink } from '../whatsapp'
+import { normalisePhone, payPage, showPhone, validUpi, whatsappLink } from '../whatsapp'
 import { t } from '../../i18n'
 
 const WA_ICON = (
@@ -14,8 +14,9 @@ const WA_ICON = (
 
 /** Opens WhatsApp with a reminder (or a note, if you owe them) already written. Hidden when settled. */
 export function WhatsAppButton({ personId, compact }: { personId: string; compact?: boolean }) {
-  const { ledger, lang } = useApp()
-  const href = whatsappLink(ledger, personId, lang)
+  const { ledger, lang, settings } = useApp()
+  const pay = settings.upiId ? { upiId: settings.upiId, name: settings.upiName, page: payPage() } : undefined
+  const href = whatsappLink(ledger, personId, lang, pay)
   if (!href) return null
   const label = t(lang, ledger.personBalance(personId).net > 0 ? 'wa.remind' : 'wa.message')
   return (
@@ -63,5 +64,61 @@ export function PhoneField({ personId }: { personId: string }) {
       />
       <span className={bad ? 'error small' : 'muted small'}>{bad ? t(lang, 'wa.phoneBad') : t(lang, 'wa.phoneHint')}</span>
     </label>
+  )
+}
+
+/** Settings card: the user's UPI ID and name, so reminders carry a tap-to-pay link. */
+export function UpiSettings() {
+  const { lang, settings, setSettings } = useApp()
+  const [id, setId] = useState(settings.upiId ?? '')
+  const [name, setName] = useState(settings.upiName ?? '')
+  const [bad, setBad] = useState(false)
+  const saveId = () => {
+    const v = id.trim()
+    if (v && !validUpi(v)) return setBad(true)
+    setBad(false)
+    if (v === (settings.upiId ?? '')) return
+    const next = { ...settings }
+    if (v) next.upiId = v
+    else delete next.upiId
+    setSettings(next)
+  }
+  const saveName = () => {
+    const v = name.trim()
+    if (v === (settings.upiName ?? '')) return
+    const next = { ...settings }
+    if (v) next.upiName = v
+    else delete next.upiName
+    setSettings(next)
+  }
+  const enter = (e: KeyboardEvent<HTMLInputElement>) => e.key === 'Enter' && e.currentTarget.blur()
+  return (
+    <section className="card">
+      <span className="label">{t(lang, 'set.upi')}</span>
+      <p className="muted small">{t(lang, 'set.upiHelp')}</p>
+      <label className="field">
+        <span>{t(lang, 'set.upiId')}</span>
+        <input
+          inputMode="email"
+          autoCapitalize="off"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="yourname@okaxis"
+          value={id}
+          aria-invalid={bad}
+          onChange={(e) => {
+            setId(e.target.value)
+            setBad(false)
+          }}
+          onBlur={saveId}
+          onKeyDown={enter}
+        />
+        {bad && <span className="error small">{t(lang, 'set.upiBad')}</span>}
+      </label>
+      <label className="field">
+        <span>{t(lang, 'set.upiName')}</span>
+        <input autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={enter} />
+      </label>
+    </section>
   )
 }

@@ -6,6 +6,7 @@ import { categoryName, todayISO } from '../engine'
 import { Vault, type StoredMessage } from '../../storage/vault'
 import type { AccountSubtype } from '../../ledger/types'
 import { txnAmount, txnTitle } from '../components/TxnCard'
+import { UpiSettings } from '../components/WhatsApp'
 
 function download(name: string, blob: Blob) {
   const url = URL.createObjectURL(blob)
@@ -138,6 +139,8 @@ export function Settings() {
           ))}
         </div>
       </section>
+
+      <UpiSettings />
 
       <section className="card">
         <span className="label">{t(lang, 'set.accounts')}</span>
