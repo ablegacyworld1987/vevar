@@ -66,6 +66,8 @@ export type ParseResult =
   | { kind: 'set_recurring'; lang: Lang; draft: Draft; freq: Frequency; day?: number }
   /** Asked for a repeat, but the entry itself was not a clear expense, income or transfer. */
   | { kind: 'recurring_unclear'; lang: Lang }
+  /** Send someone a reminder on WhatsApp. `person` is a known person's name, if one was named. */
+  | { kind: 'remind'; lang: Lang; person?: string }
   | { kind: 'unknown'; lang: Lang }
 
 export interface ParseContext {
@@ -344,6 +346,12 @@ function parseOne(text: string, ctx: ParseContext, dateOverride?: string): Parse
     if (hasAny(low, WORDS.remove)) return { kind: 'set_budget', lang, amount: 0, category }
     if (amounts.length && !text.trim().endsWith('?')) return { kind: 'set_budget', lang, amount: amounts[0], category }
     return { kind: 'query', lang, query: { q: 'budget' } }
+  }
+
+  // "remind Ramesh", "Ramesh ko yaad dilao", "whatsapp Ramesh"
+  if (hasAny(low, WORDS.remind) && !amounts.length) {
+    const hit = findPerson(low, orig, ctx)
+    return { kind: 'remind', lang, person: hit?.known ? hit.name : undefined }
   }
 
   const changeAt = findAny(low, WORDS.change)

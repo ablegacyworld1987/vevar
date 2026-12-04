@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useApp } from '../state'
+import { PhoneField, WhatsAppButton } from '../components/WhatsApp'
 import { describeSchedule, personLine, recurringTitle, todayISO } from '../engine'
 import { t } from '../../i18n'
 import { dateLabel, money } from '../format'
@@ -122,9 +123,14 @@ function PersonDetail(props: { personId: string; onBack: () => void; onEdit: (id
       <section className="hero card">
         <span className="label">{p.name}</span>
         <span className="hero-amount small-hero">{personLine(ledger, p.id, lang)}</span>
+        <WhatsAppButton personId={p.id} />
         <button className="secondary" onClick={share}>
           {t(lang, 'ledger.share')}
         </button>
+      </section>
+      <section className="card">
+        <PhoneField personId={p.id} />
+        {ledger.personBalance(p.id).net !== 0 && <p className="muted small">{t(lang, 'wa.note')}</p>}
       </section>
       <span className="label">{t(lang, 'ledger.loans')}</span>
       {[...rows].reverse().map(({ x, running: r }) => (

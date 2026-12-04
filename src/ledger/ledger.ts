@@ -148,6 +148,14 @@ export class Ledger {
     return p
   }
 
+  /** Sets or (with undefined) clears a person's WhatsApp number. Expects digits with country code. */
+  setPersonPhone(personId: string, phone: string | undefined): void {
+    const p = this.people.get(personId)
+    if (!p) throw new LedgerError('no_person', 'Unknown person')
+    if (phone) p.phone = phone
+    else delete p.phone
+  }
+
   personAccount(personId: string, kind: 'receivable' | 'payable'): Account {
     for (const a of this.accounts.values()) if (a.personId === personId && a.kind === kind) return a
     throw new LedgerError('no_person', 'Unknown person')

@@ -28,6 +28,8 @@ export interface Person {
   id: string
   name: string
   aliases: string[]
+  /** WhatsApp number as digits with country code, e.g. 919876543210. Optional. */
+  phone?: string
 }
 
 export type TxnType =

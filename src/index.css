@@ -1114,3 +1114,30 @@ button.txn-card:hover {
 .receipt-pending span {
   flex: 1;
 }
+
+/* ---------- WhatsApp ---------- */
+.wa-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: #25d366;
+  color: #062b16;
+  font-weight: 600;
+  text-decoration: none;
+}
+.wa-btn.compact {
+  display: flex;
+  width: fit-content;
+  margin-top: 8px;
+  min-height: 38px;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+.wa-btn:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}

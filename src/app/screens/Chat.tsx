@@ -6,6 +6,7 @@ import { money } from '../format'
 import { TxnCard } from '../components/TxnCard'
 import { EditSheet } from '../components/EditSheet'
 import { PhotoPicker } from '../components/Receipt'
+import { WhatsAppButton } from '../components/WhatsApp'
 import { shrinkPhoto } from '../photo'
 import { BADGE_ICONS, type BadgeId } from '../badges'
 import { allowCloud, cloudAllowed, listen, voiceMode, voiceSupported, type Listening } from '../voice'
@@ -204,7 +205,13 @@ function Message({ m, onEdit }: { m: ChatMsg; onEdit: (id: string) => void }) {
   const { ledger, lang, apply } = useApp()
   if (m.role === 'user') return <div className="bubble user">{m.text}</div>
 
-  if (m.kind === 'info') return <div className="bubble app">{m.text}</div>
+  if (m.kind === 'info')
+    return (
+      <div className="bubble app">
+        {m.text}
+        {m.wa && ledger.people.has(m.wa) && <WhatsAppButton personId={m.wa} compact />}
+      </div>
+    )
 
   if (m.kind === 'badge') return <BadgeBubble id={m.badge} />
 

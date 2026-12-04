@@ -26,7 +26,8 @@ export type AskMsg = Base & {
   resolved?: string
 }
 export type AnswerMsg = Base & { role: 'app'; kind: 'answer'; text: string; rows?: { label: string; amount: number }[]; txnIds?: string[] }
-export type InfoMsg = Base & { role: 'app'; kind: 'info'; text: string }
+/** `wa` is a person id: the bubble then offers to open WhatsApp with a reminder to them. */
+export type InfoMsg = Base & { role: 'app'; kind: 'info'; text: string; wa?: string }
 export type BadgeMsg = Base & { role: 'app'; kind: 'badge'; badge: string }
 export type ChatMsg = UserMsg | TxnMsg | AskMsg | AnswerMsg | InfoMsg | BadgeMsg
 
@@ -173,6 +174,17 @@ function postWithChecks(ledger: Ledger, intents: Intent[], lang: Lang, drafts: D
 
 const info = (text: string): InfoMsg => ({ id: uid(), at: stamp(), role: 'app', kind: 'info', text })
 
+// ---------------------------------------------------------------- reminders
+
+/** "remind Ramesh": says where things stand and, if money is pending either way, offers WhatsApp. */
+export function remind(ledger: Ledger, name: string | undefined, lang: Lang): Turn {
+  const p = name ? ledger.findPerson(name) : undefined
+  if (!p) return { changed: false, messages: [info(t(lang, 'wa.who'))] }
+  const net = ledger.personBalance(p.id).net
+  if (net === 0) return { changed: false, messages: [info(t(lang, 'wa.settled', { name: p.name }))] }
+  return { changed: false, messages: [{ ...info(personLine(ledger, p.id, lang)), wa: p.id }] }
+}
+
 // ---------------------------------------------------------------- budgets
 
 export function budgetName(ledger: Ledger, key: string, lang: Lang): string {
@@ -305,6 +317,7 @@ export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: 
   const r = parse(text, parseContext(ledger, today))
   const replyLang: Lang = r.lang === 'en' ? lang : r.lang
   if (r.kind === 'set_budget') return setBudget(ledger, r.category ?? 'total', r.amount, replyLang, today)
+  if (r.kind === 'remind') return remind(ledger, r.person, replyLang)
   if (r.kind === 'recurring_unclear') return { changed: false, messages: [info(t(replyLang, 'rec.unclear'))] }
   if (r.kind === 'set_recurring') {
     const rec = r
@@ -316,7 +329,7 @@ export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: 
 function respondTo(
   ledger: Ledger,
   history: ChatMsg[],
-  r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' | 'set_recurring' | 'recurring_unclear' }>,
+  r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' | 'set_recurring' | 'recurring_unclear' | 'remind' }>,
   replyLang: Lang,
   today: string,
 ): Turn {
