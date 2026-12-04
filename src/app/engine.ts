@@ -2,7 +2,9 @@ import { Ledger, LedgerError } from '../ledger/ledger'
 import type { Account, Intent, Txn } from '../ledger/types'
 import { parse, type AccountHint, type Draft, type DraftType, type ParseContext, type Period, type Query } from '../parser/parse'
 import { CATEGORY_NAMES, t, type Lang } from '../i18n'
-import { money } from './format'
+import { dateLabel, money } from './format'
+import { scheduleFrom } from '../ledger/schedule'
+import type { Recurring, RecurringIntent } from '../ledger/types'
 
 // ---------------------------------------------------------------- chat message shapes
 
@@ -222,15 +224,102 @@ function setBudget(ledger: Ledger, key: string, amount: number, lang: Lang, toda
   }
 }
 
+// ---------------------------------------------------------------- repeating entries
+
+const LOCALE: Record<Lang, string> = { en: 'en-IN', hi: 'hi-IN', gu: 'gu-IN' }
+
+function ordinal(n: number): string {
+  const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')
+  return `${n}${s}`
+}
+
+/** "every month on the 5th", "हर महीने 5 तारीख को", "દર સોમવારે"… */
+export function describeSchedule(r: Pick<Recurring, 'freq' | 'day' | 'month'>, lang: Lang): string {
+  const loc = LOCALE[lang]
+  switch (r.freq) {
+    case 'daily':
+      return t(lang, 'rec.daily')
+    case 'weekly': {
+      // 2026-11-29 is a Sunday
+      const weekday = new Date(Date.UTC(2026, 10, 29 + r.day)).toLocaleDateString(loc, { weekday: 'long', timeZone: 'UTC' })
+      return t(lang, 'rec.weekly', { weekday })
+    }
+    case 'monthly':
+      return t(lang, 'rec.monthly', { day: lang === 'en' ? ordinal(r.day) : String(r.day) })
+    case 'yearly': {
+      const date = new Date(Date.UTC(2027, (r.month ?? 1) - 1, r.day)).toLocaleDateString(loc, { day: 'numeric', month: 'long', timeZone: 'UTC' })
+      return t(lang, 'rec.yearly', { date })
+    }
+  }
+}
+
+/** What a rule posts, e.g. "Rent" or "SBI → Cash". */
+export function recurringTitle(ledger: Ledger, r: Recurring, lang: Lang): string {
+  const i = r.intent
+  if (i.type === 'transfer') return `${ledger.accounts.get(i.fromId)?.name ?? '?'} → ${ledger.accounts.get(i.toId)?.name ?? '?'}`
+  return categoryName(ledger, i.categoryAccountId, lang)
+}
+
+function addRecurring(ledger: Ledger, r: Extract<ReturnType<typeof parse>, { kind: 'set_recurring' }>, lang: Lang, today: string): Turn {
+  let rule: Recurring
+  try {
+    const intent = draftToIntent(ledger, r.draft, r.draft.type!)
+    const { date: _date, ...rest } = intent
+    rule = ledger.addRecurring(rest as RecurringIntent, scheduleFrom(r.freq, today, r.day), today)
+  } catch (e) {
+    return { changed: false, messages: [info(t(lang, 'chat.error', { msg: (e as Error).message }))] }
+  }
+  const posted = ledger.postDue(today).filter((x) => x.recurringId === rule.id)
+  const messages: ChatMsg[] = []
+  if (posted.length) messages.push({ id: uid(), at: stamp(), role: 'app', kind: 'txn', txnIds: posted.map((x) => x.id) })
+  messages.push(
+    info(
+      t(lang, 'rec.created', {
+        what: recurringTitle(ledger, rule, lang),
+        amount: money(rule.intent.amount, lang),
+        when: describeSchedule(rule, lang),
+        next: dateLabel(rule.next, lang, today),
+      }),
+    ),
+  )
+  return { changed: true, messages }
+}
+
+/** Posts repeating entries that have come due. Called when the app opens and when it comes back into view. */
+export function runRecurring(ledger: Ledger, lang: Lang, today = todayISO()): Turn {
+  return withBudgetAlerts(ledger, lang, today, () => {
+    const posted = ledger.postDue(today)
+    if (!posted.length) return { changed: false, messages: [] }
+    return {
+      changed: true,
+      messages: [
+        info(t(lang, posted.length === 1 ? 'rec.auto1' : 'rec.autoN', { n: posted.length })),
+        { id: uid(), at: stamp(), role: 'app', kind: 'txn', txnIds: posted.map((x) => x.id) },
+      ],
+    }
+  })
+}
+
 /** Handles one message typed by the user. */
 export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: Lang, today = todayISO()): Turn {
   const r = parse(text, parseContext(ledger, today))
   const replyLang: Lang = r.lang === 'en' ? lang : r.lang
   if (r.kind === 'set_budget') return setBudget(ledger, r.category ?? 'total', r.amount, replyLang, today)
+  if (r.kind === 'recurring_unclear') return { changed: false, messages: [info(t(replyLang, 'rec.unclear'))] }
+  if (r.kind === 'set_recurring') {
+    const rec = r
+    return withBudgetAlerts(ledger, replyLang, today, () => addRecurring(ledger, rec, replyLang, today))
+  }
   return withBudgetAlerts(ledger, replyLang, today, () => respondTo(ledger, history, r, replyLang, today))
 }
 
-function respondTo(ledger: Ledger, history: ChatMsg[], r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' }>, replyLang: Lang, today: string): Turn {
+function respondTo(
+  ledger: Ledger,
+  history: ChatMsg[],
+  r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' | 'set_recurring' | 'recurring_unclear' }>,
+  replyLang: Lang,
+  today: string,
+): Turn {
 
   if (r.kind === 'undo') {
     const last = [...history].reverse().find((m): m is TxnMsg => m.role === 'app' && m.kind === 'txn' && !m.undone)

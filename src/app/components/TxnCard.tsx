@@ -54,7 +54,9 @@ export function TxnCard({ txn, onClick }: { txn: Txn; onClick?: () => void }) {
   const { ledger, lang } = useApp()
   const tone = txnTone(txn)
   const notCounted = ['transfer', 'lend', 'borrow', 'repay_in', 'repay_out', 'opening'].includes(txn.type)
-  const sub = [t(lang, `type.${txn.type}`), moneyAccountName(ledger, txn), dateLabel(txn.date, lang, todayISO())].filter(Boolean).join(' · ')
+  const sub = [txn.recurringId ? `↻ ${t(lang, 'txn.repeating')}` : t(lang, `type.${txn.type}`), moneyAccountName(ledger, txn), dateLabel(txn.date, lang, todayISO())]
+    .filter(Boolean)
+    .join(' · ')
   const Tag = onClick ? 'button' : 'div'
   return (
     <Tag className={`txn-card tone-${tone}`} onClick={onClick}>

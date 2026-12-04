@@ -12,7 +12,14 @@ import {
   SUBJECT_MARKERS,
   TO_MARKERS,
   WORDS,
+  RECURRING,
+  EVERY,
+  WEEKDAYS,
+  DAY_BEFORE,
+  DAY_AFTER,
+  DAY_TRAILERS,
 } from './lexicon'
+import type { Frequency } from '../ledger/schedule'
 
 export type DraftType = 'expense' | 'income' | 'transfer' | 'lend' | 'borrow' | 'repay_in' | 'repay_out'
 export type Lang = 'en' | 'hi' | 'gu'
@@ -55,6 +62,10 @@ export type ParseResult =
   | { kind: 'query'; lang: Lang; query: Query }
   /** Sets (amount > 0) or removes (0) a monthly budget; no category means the overall budget. */
   | { kind: 'set_budget'; lang: Lang; amount: number; category?: string }
+  /** A repeating entry. `day` is the day of month, or the weekday (0 = Sunday) when weekly. */
+  | { kind: 'set_recurring'; lang: Lang; draft: Draft; freq: Frequency; day?: number }
+  /** Asked for a repeat, but the entry itself was not a clear expense, income or transfer. */
+  | { kind: 'recurring_unclear'; lang: Lang }
   | { kind: 'unknown'; lang: Lang }
 
 export interface ParseContext {
@@ -101,7 +112,7 @@ function tokenize(s: string): string[] {
 }
 
 const KEYWORDS = new Set<string>()
-for (const list of [...Object.values(WORDS), ...Object.values(CATEGORY_WORDS), ...Object.values(ACCOUNT_WORDS), CURRENCY_WORDS])
+for (const list of [...Object.values(WORDS), ...Object.values(CATEGORY_WORDS), ...Object.values(ACCOUNT_WORDS), ...Object.values(RECURRING), CURRENCY_WORDS, Object.keys(WEEKDAYS), DAY_AFTER])
   for (const phrase of list) for (const w of phrase.split(' ')) KEYWORDS.add(w)
 for (const k of Object.keys(MULTIPLIERS)) KEYWORDS.add(k)
 for (const k of Object.keys(MONTHS)) KEYWORDS.add(k)
@@ -412,8 +423,87 @@ function parseOne(text: string, ctx: ParseContext, dateOverride?: string): Parse
   return txn({}, { reason: 'what_type', options: ['expense', 'income'] })
 }
 
+// ---------------------------------------------------------------- repeating entries
+
+/** Finds "every month on the 5th"-style wording. Returns the schedule and the tokens it used. */
+function findRecurrence(low: string[]): { freq: Frequency; day?: number; used: Set<number> } | undefined {
+  const used = new Set<number>()
+  let freq: Frequency | undefined
+  let at = Infinity
+  for (const [f, phrases] of Object.entries(RECURRING) as [Frequency, string[]][]) {
+    for (const ph of phrases) {
+      const i = find(low, ph)
+      if (i >= 0 && i < at) {
+        at = i
+        freq = f
+        used.clear()
+        ph.split(' ').forEach((_, j) => used.add(i + j))
+      }
+    }
+  }
+  const isDay = (s: string | undefined) => !!s && /^\d{1,2}$/.test(s) && Number(s) >= 1 && Number(s) <= 31
+  const trail = (i: number) => {
+    if (DAY_TRAILERS.includes(low[i + 1] ?? '')) used.add(i + 1)
+  }
+  // weekday: "every monday", "on monday", "har somvar"
+  for (let i = 0; i < low.length; i++) {
+    const wd = WEEKDAYS[low[i]]
+    if (wd === undefined) continue
+    if (EVERY.includes(low[i - 1] ?? '')) {
+      used.add(i - 1)
+      freq ??= 'weekly'
+    }
+    if (!freq) return undefined
+    used.add(i)
+    if (low[i - 1] === 'on') used.add(i - 1)
+    trail(i)
+    return { freq: 'weekly', day: wd, used }
+  }
+  if (!freq) return undefined
+  // day of month: "on 5th", "5 tarikh ko", "on the 1st", "તારીખ 5"
+  for (let i = 0; i < low.length; i++) {
+    if (used.has(i)) continue
+    if (isDay(low[i]) && DAY_AFTER.includes(low[i + 1] ?? '')) {
+      used.add(i).add(i + 1)
+      if (low[i - 1] === 'on' || low[i - 1] === 'the') used.add(i - 1)
+      if (low[i - 2] === 'on' && low[i - 1] === 'the') used.add(i - 2)
+      trail(i + 1)
+      return { freq, day: Number(low[i]), used }
+    }
+    if (DAY_BEFORE.includes(low[i]) && (isDay(low[i + 1]) || (low[i + 1] === 'the' && isDay(low[i + 2])))) {
+      const di = low[i + 1] === 'the' ? i + 2 : i + 1
+      // "on 5" only counts as a day if the message has another number for the amount
+      const others = low.filter((w, j) => j !== di && /^\d+(\.\d+)?$/.test(w))
+      if (low[i] === 'on' && !others.length) continue
+      for (let j = i; j <= di; j++) used.add(j)
+      trail(di)
+      return { freq, day: Number(low[di]), used }
+    }
+  }
+  return { freq, used }
+}
+
+function parseRecurring(text: string, ctx: ParseContext): ParseResult | undefined {
+  const orig = tokenize(normalise(text))
+  const low = orig.map((t) => t.toLowerCase())
+  if (text.trim().endsWith('?') || hasAny(low, WORDS.budget) || findAny(low, WORDS.question) === 0) return undefined
+  const rec = findRecurrence(low)
+  if (!rec) return undefined
+  const lang = detectLang(text)
+  const rest = orig.filter((_, i) => !rec.used.has(i)).join(' ')
+  const r = parseOne(rest, ctx)
+  if (r.kind !== 'txns' || r.drafts.length !== 1) return { kind: 'recurring_unclear', lang }
+  // "gym 1000 monthly": an amount with no known word is most likely a bill, so default to spending.
+  const d = r.ask?.reason === 'what_type' ? { ...r.drafts[0], type: 'expense' as const, category: 'other' } : r.drafts[0]
+  if (r.ask && r.ask.reason !== 'what_type') return { kind: 'recurring_unclear', lang }
+  if (d.type !== 'expense' && d.type !== 'income' && d.type !== 'transfer') return { kind: 'recurring_unclear', lang }
+  return { kind: 'set_recurring', lang, draft: { ...d, date: ctx.today, memo: text.trim() }, freq: rec.freq, day: rec.day }
+}
+
 /** Parses one chat message. A message with several amounts joined by "and"/"aur"/"और"/"અને" becomes several drafts. */
 export function parse(text: string, ctx: ParseContext): ParseResult {
+  const rec = parseRecurring(text, ctx)
+  if (rec) return rec
   const norm = normalise(text)
   const parts = norm.split(/\s+(?:and|aur|और|અને|ane)\s+|[;]|,\s*/iu).filter((p) => p.trim())
   if (parts.length > 1) {

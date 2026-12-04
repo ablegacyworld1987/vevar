@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useApp } from '../state'
-import { personLine, todayISO } from '../engine'
+import { describeSchedule, personLine, recurringTitle, todayISO } from '../engine'
 import { t } from '../../i18n'
 import { dateLabel, money } from '../format'
 import { TxnCard, txnAmount } from '../components/TxnCard'
 import { EditSheet } from '../components/EditSheet'
 
-type Seg = 'entries' | 'people' | 'accounts'
+type Seg = 'entries' | 'people' | 'accounts' | 'repeating'
 
 export function LedgerView() {
   const { lang } = useApp()
@@ -19,7 +19,7 @@ export function LedgerView() {
   return (
     <div className="page">
       <div className="segmented" role="tablist">
-        {(['entries', 'people', 'accounts'] as Seg[]).map((s) => (
+        {(['entries', 'people', 'accounts', 'repeating'] as Seg[]).map((s) => (
           <button key={s} role="tab" aria-selected={seg === s} className={seg === s ? 'on' : ''} onClick={() => setSeg(s)}>
             {t(lang, `ledger.${s}`)}
           </button>
@@ -28,6 +28,7 @@ export function LedgerView() {
       {seg === 'entries' && <Entries onEdit={setEditing} />}
       {seg === 'people' && <People onOpen={setPerson} />}
       {seg === 'accounts' && <Accounts />}
+      {seg === 'repeating' && <Repeating />}
       {editing && <EditSheet txnId={editing} onClose={() => setEditing(null)} />}
     </div>
   )
@@ -156,3 +157,59 @@ function Accounts() {
   )
 }
 
+
+function Repeating() {
+  const { ledger, lang, apply } = useApp()
+  const today = todayISO()
+  const rules = [...ledger.recurring.values()].sort((a, b) => Number(b.active) - Number(a.active) || a.next.localeCompare(b.next))
+  if (!rules.length) return <p className="muted center">{t(lang, 'rec.none')}</p>
+  return (
+    <ul className="list">
+      {rules.map((r) => {
+        const what = recurringTitle(ledger, r, lang)
+        const out = r.intent.type === 'expense'
+        return (
+          <li key={r.id} className={`list-row static repeating ${r.active ? '' : 'paused'}`}>
+            <span className="avatar" aria-hidden>
+              ↻
+            </span>
+            <span className="grow">
+              <span className="txn-title">{what}</span>
+              <span className="txn-sub">{describeSchedule(r, lang)}</span>
+              <span className="txn-sub">{r.active ? t(lang, 'rec.next', { date: dateLabel(r.next, lang, today) }) : t(lang, 'rec.paused')}</span>
+              <span className="rec-actions">
+                <button
+                  className="link"
+                  onClick={() =>
+                    apply(() => {
+                      ledger.setRecurringActive(r.id, !r.active, today)
+                      return { changed: true }
+                    })
+                  }
+                >
+                  {r.active ? t(lang, 'rec.pause') : t(lang, 'rec.resume')}
+                </button>
+                <button
+                  className="link danger-link"
+                  onClick={() => {
+                    if (!confirm(t(lang, 'rec.deleteConfirm', { what }))) return
+                    apply(() => {
+                      ledger.removeRecurring(r.id)
+                      return { changed: true }
+                    })
+                  }}
+                >
+                  {t(lang, 'rec.delete')}
+                </button>
+              </span>
+            </span>
+            <span className={`num ${out ? 'tone-out' : r.intent.type === 'income' ? 'tone-in' : ''}`}>
+              {out ? '−' : r.intent.type === 'income' ? '+' : ''}
+              {money(r.intent.amount, lang)}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}

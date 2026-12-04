@@ -996,3 +996,19 @@ button.txn-card:hover {
   min-height: 40px;
   padding: 6px 10px;
 }
+
+/* ---------- repeating entries ---------- */
+.list-row.repeating {
+  align-items: flex-start;
+}
+.list-row.repeating.paused {
+  opacity: 0.6;
+}
+.rec-actions {
+  display: flex;
+  gap: 16px;
+  margin-top: 4px;
+}
+.danger-link {
+  color: var(--out);
+}

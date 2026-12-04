@@ -1,3 +1,4 @@
+import type { Schedule } from './schedule'
 /** Amounts are integers in minor units (paise, cents). Never floats. */
 export type Minor = number
 
@@ -59,6 +60,8 @@ export interface Txn {
   supersedes?: string
   personId?: string
   createdAt: string
+  /** Set when the entry was posted by a repeating rule. */
+  recurringId?: string
 }
 
 export interface AuditEntry {
@@ -105,4 +108,20 @@ export interface LedgerSnapshot {
   audit: AuditEntry[]
   /** Monthly spending limits in minor units, by expense category key, plus 'total'. */
   budgets?: Record<string, Minor>
+  recurring?: Recurring[]
+}
+
+/** What a repeating rule posts each time: an expense, income or transfer, without its date. */
+export type RecurringIntent =
+  | Omit<Extract<Intent, { type: 'expense' }>, 'date'>
+  | Omit<Extract<Intent, { type: 'income' }>, 'date'>
+  | Omit<Extract<Intent, { type: 'transfer' }>, 'date'>
+
+export interface Recurring extends Schedule {
+  id: string
+  intent: RecurringIntent
+  /** Next date to post on, YYYY-MM-DD. */
+  next: string
+  active: boolean
+  createdAt: string
 }

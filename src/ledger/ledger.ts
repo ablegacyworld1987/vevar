@@ -1,4 +1,5 @@
-import type { Account, AccountKind, AccountSubtype, AuditEntry, Intent, Line, LedgerSnapshot, Minor, Person, Txn } from './types'
+import type { Account, AccountKind, AccountSubtype, AuditEntry, Intent, Line, LedgerSnapshot, Minor, Person, Recurring, RecurringIntent, Txn } from './types'
+import { firstOnOrAfter, nextAfter, type Schedule } from './schedule'
 
 export class LedgerError extends Error {
   code: string
@@ -72,6 +73,8 @@ export class Ledger {
   audit: AuditEntry[] = []
   /** Monthly spending limits: expense category key (e.g. 'food') or 'total' → minor units. */
   budgets = new Map<string, Minor>()
+  /** Repeating entries, by id. */
+  recurring = new Map<string, Recurring>()
 
   /** A fresh book with default categories, an equity account and a Cash account. */
   static create(): Ledger {
@@ -89,6 +92,7 @@ export class Ledger {
     for (const t of s.txns) l.txns.set(t.id, { ...t, lines: t.lines.map((x) => ({ ...x })) })
     l.audit = s.audit.map((a) => ({ ...a }))
     for (const [k, v] of Object.entries(s.budgets ?? {})) l.budgets.set(k, v)
+    for (const r of s.recurring ?? []) l.recurring.set(r.id, { ...r, intent: { ...r.intent } })
     return l
   }
 
@@ -100,6 +104,7 @@ export class Ledger {
       txns: [...this.txns.values()],
       audit: [...this.audit],
       budgets: Object.fromEntries(this.budgets),
+      recurring: [...this.recurring.values()],
     }
   }
 
@@ -245,7 +250,7 @@ export class Ledger {
     if (sum !== 0) throw new LedgerError('invariant', 'Lines must sum to zero')
   }
 
-  post(intent: Intent, opts: { supersedes?: string; version?: number } = {}): Txn {
+  post(intent: Intent, opts: { supersedes?: string; version?: number; recurringId?: string } = {}): Txn {
     const lines = this.linesFor(intent)
     this.checkInvariants(lines)
     const personId = 'personId' in intent ? intent.personId : undefined
@@ -260,6 +265,7 @@ export class Ledger {
       supersedes: opts.supersedes,
       personId,
       createdAt: now(),
+      ...(opts.recurringId ? { recurringId: opts.recurringId } : {}),
     }
     this.txns.set(t.id, t)
     this.audit.push({ id: uid(), txnId: t.id, action: opts.supersedes ? 'edit' : 'create', at: t.createdAt })
@@ -273,7 +279,7 @@ export class Ledger {
     old.status = 'voided'
     let next: Txn | undefined
     try {
-      next = this.post(intent, { supersedes: old.id, version: old.version + 1 })
+      next = this.post(intent, { supersedes: old.id, version: old.version + 1, recurringId: old.recurringId })
       this.guardPeople([old.personId, next.personId])
       return next
     } catch (e) {
@@ -391,6 +397,47 @@ export class Ledger {
           out.expense += l.amount
           out.byCategory.set(a.id, (out.byCategory.get(a.id) ?? 0) + l.amount)
         }
+      }
+    }
+    return out
+  }
+
+  // ---------- repeating entries ----------
+
+  /** Adds a repeating rule. The first entry is due on the first scheduled day on or after `start`. */
+  addRecurring(intent: RecurringIntent, schedule: Schedule, start: string): Recurring {
+    // Check the intent is valid now, so a bad rule never sits waiting to fail.
+    this.checkInvariants(this.linesFor({ ...intent, date: start } as Intent))
+    const r: Recurring = { id: uid(), intent: { ...intent }, ...schedule, next: firstOnOrAfter(schedule, start), active: true, createdAt: now() }
+    this.recurring.set(r.id, r)
+    return r
+  }
+
+  removeRecurring(id: string): void {
+    this.recurring.delete(id)
+  }
+
+  /** Pausing stops posting. Resuming skips anything missed while paused and starts from `today`. */
+  setRecurringActive(id: string, active: boolean, today: string): void {
+    const r = this.recurring.get(id)
+    if (!r) throw new LedgerError('no_recurring', 'Unknown repeating entry')
+    r.active = active
+    if (active && r.next < today) r.next = firstOnOrAfter(r, today)
+  }
+
+  /** Posts every entry that has come due up to and including `today`, catching up on missed days. */
+  postDue(today: string): Txn[] {
+    const out: Txn[] = []
+    for (const r of this.recurring.values()) {
+      // A rule whose accounts were removed is paused rather than failing every time.
+      for (let guard = 0; r.active && r.next <= today && guard < 400; guard++) {
+        try {
+          out.push(this.post({ ...r.intent, date: r.next } as Intent, { recurringId: r.id }))
+        } catch {
+          r.active = false
+          break
+        }
+        r.next = nextAfter(r, r.next)
       }
     }
     return out

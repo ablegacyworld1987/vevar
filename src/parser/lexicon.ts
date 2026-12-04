@@ -16,11 +16,11 @@ export const CATEGORY_WORDS: Record<string, string[]> = {
   rent: ['rent', 'house rent', 'kiraya', 'bhadu', 'किराया', 'ભાડું'],
   transport: ['auto', 'rickshaw', 'taxi', 'cab', 'uber', 'ola', 'rapido', 'bus', 'train', 'metro', 'ticket', 'parking', 'toll', 'ऑटो', 'बस', 'रिक्शा', 'ઓટો', 'રીક્ષા', 'બસ'],
   bills: [
-    'electricity', 'bijli', 'light bill', 'bill', 'recharge', 'mobile', 'wifi', 'internet', 'broadband', 'gas', 'cylinder', 'water bill', 'dth',
+    'electricity', 'bijli', 'light bill', 'bill', 'recharge', 'mobile', 'wifi', 'internet', 'broadband', 'gas', 'cylinder', 'water bill', 'dth', 'insurance', 'premium', 'emi', 'subscription',
     'बिजली', 'रिचार्ज', 'बिल', 'गैस', 'લાઇટ', 'વીજળી', 'રિચાર્જ', 'બિલ', 'ગેસ',
   ],
   shopping: ['shopping', 'clothes', 'kapde', 'shoes', 'amazon', 'flipkart', 'meesho', 'कपड़े', 'जूते', 'કપડાં', 'બુટ'],
-  health: ['medicine', 'medicines', 'doctor', 'hospital', 'dawai', 'dawa', 'pharmacy', 'chemist', 'दवाई', 'दवा', 'डॉक्टर', 'દવા', 'ડોક્ટર', 'દવાખાનું'],
+  health: ['medicine', 'medicines', 'doctor', 'hospital', 'dawai', 'dawa', 'pharmacy', 'chemist', 'gym', 'दवाई', 'दवा', 'डॉक्टर', 'દવા', 'ડોક્ટર', 'દવાખાનું'],
   education: ['fees', 'fee', 'school', 'tuition', 'college', 'books', 'फीस', 'स्कूल', 'ફી', 'શાળા', 'ટ્યુશન'],
   entertainment: ['movie', 'cinema', 'netflix', 'hotstar', 'prime', 'game', 'picnic', 'फिल्म', 'ફિલ્મ'],
   family: ['gift', 'gifts', 'shagun', 'donation', 'mandir', 'temple', 'दान', 'शगुन', 'મંદિર', 'દાન', 'ભેટ'],
@@ -98,3 +98,40 @@ export const FROM_MARKERS = ['se', 'से', 'પાસેથી', 'થી', 'pa
 export const SUBJECT_MARKERS = ['ne', 'ने']
 /** Gujarati writes postpositions joined to the name: "રમેશને", "મહેશપાસેથી". */
 export const GU_SUFFIXES = ['પાસેથી', 'ને', 'થી', 'નો', 'ની', 'ના']
+
+/** Phrases that make an entry repeat. */
+export const RECURRING: Record<'daily' | 'weekly' | 'monthly' | 'yearly', string[]> = {
+  monthly: [
+    'every month', 'each month', 'monthly', 'per month', 'har mahine', 'har mahina', 'har month', 'harek mahine', 'dar mahine',
+    'हर महीने', 'हर महीना', 'हर माह', 'प्रति माह', 'मासिक', 'દર મહિને', 'દરેક મહિને', 'માસિક',
+  ],
+  weekly: [
+    'every week', 'each week', 'weekly', 'per week', 'har hafte', 'har hafta', 'har week', 'dar athvadiye',
+    'हर हफ्ते', 'हर हफ़्ते', 'हर सप्ताह', 'साप्ताहिक', 'દર અઠવાડિયે', 'સાપ્તાહિક',
+  ],
+  daily: [
+    'every day', 'each day', 'daily', 'everyday', 'per day', 'har roz', 'har din', 'rozana', 'roz', 'roj', 'dar roj',
+    'हर दिन', 'रोज़ाना', 'रोजाना', 'रोज़', 'रोज', 'દરરોજ', 'દર રોજ', 'રોજ',
+  ],
+  yearly: [
+    'every year', 'each year', 'yearly', 'annually', 'annual', 'per year', 'har saal', 'har sal', 'dar varshe',
+    'हर साल', 'सालाना', 'वार्षिक', 'દર વર્ષે', 'વાર્ષિક',
+  ],
+}
+
+/** "every", for "every Monday". */
+export const EVERY = ['every', 'each', 'har', 'हर', 'દર', 'dar']
+
+/** Weekday names, 0 = Sunday. */
+export const WEEKDAYS: Record<string, number> = {
+  sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6,
+  ravivar: 0, somvar: 1, mangalvar: 2, budhvar: 3, guruvar: 4, shukravar: 5, shanivar: 6,
+  'रविवार': 0, 'सोमवार': 1, 'मंगलवार': 2, 'बुधवार': 3, 'गुरुवार': 4, 'शुक्रवार': 5, 'शनिवार': 6,
+  'રવિવાર': 0, 'સોમવાર': 1, 'મંગળવાર': 2, 'બુધવાર': 3, 'ગુરુવાર': 4, 'શુક્રવાર': 5, 'શનિવાર': 6,
+  'રવિવારે': 0, 'સોમવારે': 1, 'મંગળવારે': 2, 'બુધવારે': 3, 'ગુરુવારે': 4, 'શુક્રવારે': 5, 'શનિવારે': 6,
+}
+
+/** Words around a day of the month: "on 5th", "5 tarikh", "5 तारीख को", "તારીખ 5". */
+export const DAY_BEFORE = ['on', 'tarikh', 'tareekh', 'तारीख', 'तारीख़', 'તારીખ', 'date']
+export const DAY_AFTER = ['st', 'nd', 'rd', 'th', 'tarikh', 'tareekh', 'tarik', 'तारीख', 'तारीख़', 'તારીખ', 'તારીખે', 'tarikhe', 'date']
+export const DAY_TRAILERS = ['ko', 'को', 'e', 'એ', 'ne']

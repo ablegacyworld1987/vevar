@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Ledger } from '../ledger/ledger'
 import type { Loaded, Settings, StoredMessage, Vault } from '../storage/vault'
-import type { BadgeMsg, ChatMsg } from './engine'
+import { runRecurring, type BadgeMsg, type ChatMsg } from './engine'
 import { badges } from './badges'
 import type { Lang } from '../i18n'
 
@@ -93,6 +93,20 @@ export function AppProvider(props: { vault: Vault; loaded: Loaded; onLock: () =>
     },
     [persist, checkBadges],
   )
+
+  // Post repeating entries that came due: when the book opens, and whenever the app comes back into view.
+  useEffect(() => {
+    const run = () => {
+      const { ledger: l, settings: s } = live.current
+      if ([...l.recurring.values()].some((r) => r.active)) apply(() => runRecurring(l, s.lang))
+    }
+    run()
+    const onVisible = () => {
+      if (!document.hidden) run()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [apply])
 
   const setSettings = useCallback(
     (s: Settings) => {
