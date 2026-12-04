@@ -4,6 +4,9 @@ import { categoryName, todayISO } from '../engine'
 import { t } from '../../i18n'
 import { money } from '../format'
 import { MonthReport, YearReport } from './ReportPdf'
+import { download } from '../download'
+import { workbook } from '../export'
+import { xlsx, XLSX_TYPE } from '../xlsx'
 
 type Mode = 'month' | 'year'
 
@@ -81,6 +84,15 @@ export function Reports() {
 
       <button className="secondary report-btn" onClick={() => setPdf(true)}>
         📄 {t(lang, mode === 'year' ? 'rep.pdfYear' : 'rep.pdf')}
+      </button>
+      <button
+        className="secondary report-btn"
+        onClick={() => {
+          const bytes = xlsx(workbook(ledger, lang, todayISO(), { from, to }))
+          download(`Vevar-${mode === 'year' ? anchor.slice(0, 4) : anchor.slice(0, 7)}.xlsx`, new Blob([bytes as BlobPart], { type: XLSX_TYPE }))
+        }}
+      >
+        📊 {t(lang, 'xl.export')}
       </button>
       {pdf && mode === 'month' && <MonthReport month={anchor.slice(0, 7)} onClose={() => setPdf(false)} />}
       {pdf && mode === 'year' && <YearReport year={Number(anchor.slice(0, 4))} onClose={() => setPdf(false)} />}

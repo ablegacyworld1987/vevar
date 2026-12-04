@@ -7,15 +7,10 @@ import { Vault, type StoredMessage } from '../../storage/vault'
 import type { AccountSubtype } from '../../ledger/types'
 import { txnAmount, txnTitle } from '../components/TxnCard'
 import { UpiSettings } from '../components/WhatsApp'
+import { download } from '../download'
+import { workbook } from '../export'
+import { xlsx, XLSX_TYPE } from '../xlsx'
 
-function download(name: string, blob: Blob) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 export function Settings() {
   const { ledger, lang, settings, setSettings, apply, vault, messages, replaceAll, lock, checkBadges } = useApp()
@@ -89,6 +84,11 @@ export function Settings() {
       )
     }
     download(`vevar-${todayISO()}.csv`, new Blob([rows.join('\n')], { type: 'text/csv' }))
+  }
+
+  const exportXlsx = () => {
+    const bytes = xlsx(workbook(ledger, lang, todayISO()))
+    download(`vevar-${todayISO()}.xlsx`, new Blob([bytes as BlobPart], { type: XLSX_TYPE }))
   }
 
   const exportJson = () => download(`vevar-${todayISO()}.json`, new Blob([JSON.stringify(ledger.toSnapshot(), null, 2)], { type: 'application/json' }))
@@ -191,6 +191,9 @@ export function Settings() {
       <section className="card">
         <span className="label">{t(lang, 'set.export')}</span>
         <div className="chips">
+          <button className="chip" onClick={exportXlsx}>
+            📊 {t(lang, 'xl.download')}
+          </button>
           <button className="chip" onClick={exportCsv}>
             {t(lang, 'set.csv')}
           </button>
