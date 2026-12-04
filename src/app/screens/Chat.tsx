@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../state'
-import { answerAsk, latestVersion, personLine, respond, restoreMsg, undo, type AskMsg, type ChatMsg, type TxnMsg } from '../engine'
+import { answerAsk, joinNames, latestVersion, personLine, respond, restoreMsg, undo, type AskMsg, type ChatMsg, type TxnMsg } from '../engine'
 import { EXAMPLES, t } from '../../i18n'
 import { money } from '../format'
 import { TxnCard } from '../components/TxnCard'
@@ -8,6 +8,7 @@ import { EditSheet } from '../components/EditSheet'
 import { PhotoPicker } from '../components/Receipt'
 import { WhatsAppButton } from '../components/WhatsApp'
 import { shrinkPhoto } from '../photo'
+import { addContact, contactsSupported, pickContacts } from '../contacts'
 import { BADGE_ICONS, type BadgeId } from '../badges'
 import { allowCloud, cloudAllowed, listen, voiceMode, voiceSupported, type Listening } from '../voice'
 
@@ -54,6 +55,20 @@ export function Chat() {
     )
   }
   const stopVoice = () => recRef.current?.stop()
+
+  /** Adds the picked contacts as people (with their numbers) and puts their names in the message box. */
+  const pickPeople = async () => {
+    const picked = await pickContacts(true)
+    if (!picked.length) return
+    let names: string[] = []
+    apply(() => {
+      names = picked.map((c) => addContact(ledger, c).name)
+      return { changed: true }
+    })
+    setText((old) => `${old.trim()} ${joinNames(names, lang)} `.trimStart())
+    inputRef.current?.focus()
+  }
+  const inputRef = useRef<HTMLInputElement>(null)
 
   const pickPhoto = async (file: File) => {
     setShrinking(true)
@@ -163,7 +178,16 @@ export function Chat() {
             <circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
           </svg>
         </PhotoPicker>
+        {contactsSupported() && (
+          <button type="button" className="send cam" onClick={() => void pickPeople()} disabled={listening} aria-label={t(lang, 'contacts.chat')} title={t(lang, 'contacts.chat')}>
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+              <circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.8" />
+              <path d="M4.8 19.5c1.2-3.3 3.9-5 7.2-5s6 1.7 7.2 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+          </button>
+        )}
         <input
+          ref={inputRef}
           value={text}
           onChange={(e) => {
             setText(e.target.value)

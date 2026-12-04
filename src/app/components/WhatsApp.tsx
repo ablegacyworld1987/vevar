@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent } from 'react'
 import { useApp } from '../state'
 import { normalisePhone, payPage, showPhone, validUpi, whatsappLink } from '../whatsapp'
 import { t } from '../../i18n'
+import { contactsSupported, pickContacts } from '../contacts'
 
 const WA_ICON = (
   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden>
@@ -33,6 +34,20 @@ export function PhoneField({ personId }: { personId: string }) {
   const saved = ledger.people.get(personId)?.phone
   const [v, setV] = useState(saved ? showPhone(saved) : '')
   const [bad, setBad] = useState(false)
+  const [note, setNote] = useState('')
+  const pick = async () => {
+    const [c] = await pickContacts(false)
+    if (!c) return
+    if (!c.phone) return setNote(t(lang, 'contacts.noPhone', { name: c.name }))
+    setNote('')
+    setBad(false)
+    setV(showPhone(c.phone))
+    if (c.phone !== saved)
+      apply(() => {
+        ledger.setPersonPhone(personId, c.phone)
+        return { changed: true }
+      })
+  }
   const save = () => {
     const raw = v.trim()
     const phone = raw ? normalisePhone(raw) : undefined
@@ -47,7 +62,14 @@ export function PhoneField({ personId }: { personId: string }) {
   }
   return (
     <label className="field">
-      <span>{t(lang, 'wa.phone')}</span>
+      <span className="field-head">
+        {t(lang, 'wa.phone')}
+        {contactsSupported() && (
+          <button type="button" className="link" onClick={() => void pick()}>
+            👤 {t(lang, 'contacts.pick')}
+          </button>
+        )}
+      </span>
       <input
         type="tel"
         inputMode="tel"
@@ -62,7 +84,7 @@ export function PhoneField({ personId }: { personId: string }) {
         onBlur={save}
         onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
       />
-      <span className={bad ? 'error small' : 'muted small'}>{bad ? t(lang, 'wa.phoneBad') : t(lang, 'wa.phoneHint')}</span>
+      <span className={bad || note ? 'error small' : 'muted small'}>{bad ? t(lang, 'wa.phoneBad') : note || t(lang, 'wa.phoneHint')}</span>
     </label>
   )
 }

@@ -1228,3 +1228,17 @@ a.link {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* contacts */
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.contacts-add {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}

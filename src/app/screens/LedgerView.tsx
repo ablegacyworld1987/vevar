@@ -6,6 +6,7 @@ import { t } from '../../i18n'
 import { dateLabel, money } from '../format'
 import { TxnCard, txnAmount } from '../components/TxnCard'
 import { EditSheet } from '../components/EditSheet'
+import { addContact, contactsSupported, pickContacts } from '../contacts'
 
 type Seg = 'entries' | 'people' | 'accounts' | 'repeating'
 
@@ -67,11 +68,42 @@ function Entries({ onEdit }: { onEdit: (id: string) => void }) {
   )
 }
 
+function AddFromContacts({ onOpen }: { onOpen: (id: string) => void }) {
+  const { ledger, lang, apply } = useApp()
+  if (!contactsSupported()) return null
+  const add = async () => {
+    const picked = await pickContacts(true)
+    if (!picked.length) return
+    let ids: string[] = []
+    apply(() => {
+      ids = picked.map((c) => addContact(ledger, c).id)
+      return { changed: true }
+    })
+    if (ids.length === 1) onOpen(ids[0])
+  }
+  return (
+    <div className="contacts-add">
+      <button className="secondary" onClick={() => void add()}>
+        👤 {t(lang, 'contacts.add')}
+      </button>
+      <span className="muted small">{t(lang, 'contacts.private')}</span>
+    </div>
+  )
+}
+
 function People({ onOpen }: { onOpen: (id: string) => void }) {
   const { ledger, lang } = useApp()
   const people = [...ledger.people.values()].map((p) => ({ p, b: ledger.personBalance(p.id) })).sort((a, b) => Math.abs(b.b.net) - Math.abs(a.b.net))
-  if (!people.length) return <p className="muted center">{t(lang, 'ledger.noPeople')}</p>
+  if (!people.length)
+    return (
+      <>
+        <p className="muted center">{t(lang, 'ledger.noPeople')}</p>
+        <AddFromContacts onOpen={onOpen} />
+      </>
+    )
   return (
+    <>
+    <AddFromContacts onOpen={onOpen} />
     <ul className="list">
       {people.map(({ p, b }) => (
         <li key={p.id}>
@@ -88,6 +120,7 @@ function People({ onOpen }: { onOpen: (id: string) => void }) {
         </li>
       ))}
     </ul>
+    </>
   )
 }
 
