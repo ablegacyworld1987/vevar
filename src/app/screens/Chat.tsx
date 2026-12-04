@@ -239,13 +239,20 @@ function Message({ m, onEdit }: { m: ChatMsg; onEdit: (id: string) => void }) {
   const live = m.txnIds.map((id) => latestVersion(ledger, id) ?? ledger.txns.get(id)).filter((x) => x !== undefined)
   const fresh = Date.now() - Date.parse(m.at) < UNDO_MS
   const left = Math.max(0, Math.ceil((UNDO_MS - (Date.now() - Date.parse(m.at))) / 1000))
-  const personIds = [...new Set(live.map((x) => x.personId).filter((x): x is string => !!x))]
+  const personIds = [...new Set(live.flatMap((x) => ledger.txnPeople(x)))]
+  const shared = live.some((x) => x.split)
   return (
     <div className={`txn-group ${m.undone ? 'undone' : ''}`}>
       {live.map((x) => (
         <TxnCard key={x.id} txn={x} onClick={m.undone ? undefined : () => onEdit(x.id)} />
       ))}
-      {!m.undone && personIds.map((pid) => <p key={pid} className="person-line">{personLine(ledger, pid, lang)}</p>)}
+      {!m.undone &&
+        personIds.map((pid) => (
+          <p key={pid} className="person-line">
+            {personLine(ledger, pid, lang)}
+            {shared && ledger.personBalance(pid).net > 0 && <WhatsAppButton personId={pid} compact />}
+          </p>
+        ))}
       <div className="txn-actions">
         {m.undone ? (
           <>

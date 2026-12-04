@@ -1201,3 +1201,30 @@ a.link {
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
+
+/* shared bills */
+.split-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+}
+.split-edit > .link {
+  align-self: flex-start;
+}
+.split-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.split-row input {
+  width: 9rem;
+  text-align: right;
+}
+.person-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}

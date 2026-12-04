@@ -94,7 +94,7 @@ function People({ onOpen }: { onOpen: (id: string) => void }) {
 function PersonDetail(props: { personId: string; onBack: () => void; onEdit: (id: string) => void; editing: string | null; closeEdit: () => void }) {
   const { ledger, lang, settings, apply } = useApp()
   const p = ledger.people.get(props.personId)!
-  const txns = ledger.posted().filter((x) => x.personId === p.id)
+  const txns = ledger.posted().filter((x) => ledger.txnPeople(x).includes(p.id))
   const recvId = ledger.personAccount(p.id, 'receivable').id
   const payId = ledger.personAccount(p.id, 'payable').id
   let running = 0

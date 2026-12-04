@@ -7,6 +7,7 @@ export const CATEGORY_WORDS: Record<string, string[]> = {
   fuel: ['petrol', 'diesel', 'fuel', 'cng', 'पेट्रोल', 'डीजल', 'પેટ્રોલ', 'ડીઝલ'],
   food: [
     'food', 'lunch', 'dinner', 'breakfast', 'restaurant', 'hotel', 'cafe', 'coffee', 'tea', 'chai', 'snacks', 'swiggy', 'zomato',
+    'pizza', 'burger', 'biryani', 'party', 'drinks', 'beer',
     'nashta', 'khana', 'khane', 'jamvanu', 'खाना', 'खाने', 'नाश्ता', 'चाय', 'जमण', 'નાસ્તો', 'જમવાનું', 'ચા', 'જમણ',
   ],
   groceries: [
@@ -72,6 +73,17 @@ export const WORDS = {
   tomorrow: ['tomorrow', 'kal', 'कल', 'આવતીકાલે', 'કાલે', 'kale', 'aavtikale'],
   remind: ['remind', 'reminder', 'whatsapp', 'yaad dilao', 'yaad dila do', 'yaad karao', 'याद दिलाओ', 'याद दिला दो', 'याद दिलाना', 'યાદ કરાવો', 'યાદ અપાવો', 'yaad karavo'],
   budget: ['budget', 'budgets', 'bajet', 'बजट', 'બજેટ'],
+  /** Bills shared with friends: "dinner 2400 split with Ramesh and Suresh". */
+  split: [
+    'split', 'splitted', 'splitting', 'split it', 'divide', 'divided', 'shared', 'go dutch', 'half half', 'half-half',
+    'baant', 'baanta', 'baanti', 'baante', 'bant', 'banta', 'bante', 'baat', 'baata', 'adha adha', 'aadha aadha', 'adha-adha', 'aadha-aadha',
+    'बाँटा', 'बांटा', 'बाँटे', 'बांटे', 'बाँटी', 'बांटी', 'बाँट', 'बांट', 'आधा आधा', 'आधा-आधा',
+    'વહેંચ્યું', 'વહેંચ્યા', 'વહેંચી', 'વહેંચ', 'વહેંચ્યો', 'vehchya', 'vahechya', 'vehchyu', 'અડધું અડધું', 'અડધા અડધા', 'adadhu adadhu',
+  ],
+  /** Words before the friends' names: "split with Ramesh". */
+  splitWith: ['with', 'between', 'among', 'amongst', 'b/w', 'w/'],
+  /** Words after them: "Ramesh aur Suresh ke saath". */
+  splitSaath: ['saath', 'sath', 'saathe', 'sathe', 'साथ', 'સાથે'],
   remove: ['remove', 'delete', 'clear', 'no', 'hatao', 'hata do', 'हटाओ', 'हटा दो', 'કાઢો', 'કાઢી નાખો'],
   undo: ['undo', 'cancel', 'delete', 'delete last', 'delete it', 'remove', 'remove last', 'hatao', 'galat', 'हटाओ', 'रद्द', 'ગલત', 'કાઢી નાખો', 'રદ'],
   change: ['change it to', 'make it', 'change to', 'actually', 'correct it to', 'nahi', 'not', 'नहीं', 'નહીં'],
@@ -80,6 +92,21 @@ export const WORDS = {
   dayBefore: ['day before yesterday', 'parso', 'परसों', 'પરમ દિવસે'],
   question: ['how much', 'how many', 'kitna', 'kitne', 'kitni', 'कितना', 'कितने', 'कितनी', 'કેટલા', 'કેટલું', 'who owes', 'kaun', 'कौन', 'કોણ', 'what is my', 'show', 'balance', 'total'],
 }
+
+/** Joining friends' names: "Ramesh and Suresh". */
+export const SPLIT_JOIN = ['and', '&', 'aur', 'और', 'ane', 'અને', 'plus', 'n', 'equally', 'equal', 'evenly', 'barabar', 'बराबर', 'બરાબર', 'ke', 'के', 'ki', 'की', 'ni', 'ની', 'na', 'ના', 'the']
+/** You, among the people sharing: "split with me", "Ramesh and I". */
+export const SPLIT_ME = ['me', 'i', 'myself', 'mujhe', 'main', 'mai', 'mere', 'meri', 'maine', 'mene', 'us', 'we', 'hum', 'मैं', 'मुझे', 'मेरे', 'मैंने', 'हम', 'हमने', 'હું', 'મને', 'મારી', 'મેં', 'અમે', 'mane']
+/** "split with friends": there are friends, but no names. */
+export const SPLIT_GENERIC = [
+  'friends', 'friend', 'everyone', 'everybody', 'all', 'others', 'people', 'roommates', 'roommate', 'colleagues', 'gang', 'group', 'team',
+  'dost', 'dosto', 'doston', 'sab', 'sabke', 'sabhi', 'log', 'logo', 'logon', 'mitra', 'mitro', 'jan', 'jano', 'jana',
+  'दोस्त', 'दोस्तों', 'सब', 'सबके', 'लोग', 'लोगों', 'मित्र', 'મિત્રો', 'મિત્ર', 'બધા', 'લોકો', 'જણ', 'જણા',
+]
+/** "split 4 ways", "between 4 people". */
+export const SPLIT_WAYS = ['ways', 'way', 'people', 'persons', 'friends', 'log', 'logo', 'logon', 'jan', 'jano', 'jana', 'लोग', 'लोगों', 'લોકો', 'જણ', 'જણા']
+/** Said after the one who paid: "Ramesh paid", "Ramesh ne". */
+export const SPLIT_PAID = ['paid', 'payed', 'ne', 'ने', 'bhara', 'bhare', 'bharya', 'chukavya', 'ભર્યા', 'ચૂકવ્યા']
 
 export const ACCOUNT_WORDS: Record<'cash' | 'upi' | 'card' | 'bank', string[]> = {
   cash: ['cash', 'nakad', 'nakadi', 'rokda', 'नकद', 'कैश', 'रोकड़', 'રોકડ', 'રોકડા', 'કેશ'],

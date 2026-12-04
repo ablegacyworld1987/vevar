@@ -83,7 +83,7 @@ export function Settings() {
           (txnAmount(x) / 100).toFixed(2),
           esc(cat ? categoryName(ledger, cat.id, 'en') : txnTitle(ledger, x, 'en')),
           esc(acc?.name ?? ''),
-          esc(x.personId ? (ledger.people.get(x.personId)?.name ?? '') : ''),
+          esc(ledger.txnPeople(x).map((id) => ledger.people.get(id)?.name ?? '').join('; ')),
           esc(x.memo),
         ].join(','),
       )

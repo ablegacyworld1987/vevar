@@ -195,6 +195,70 @@ export function remind(ledger: Ledger, name: string | undefined, lang: Lang): Tu
   return { changed: false, messages: [{ ...info(personLine(ledger, p.id, lang)), wa: p.id }] }
 }
 
+// ---------------------------------------------------------------- shared bills
+
+/** `total` cut into `n` whole-paise parts; any paise left over go to the first parts. */
+export function equalParts(total: number, n: number): number[] {
+  const base = Math.floor(total / n)
+  const rem = total - base * n
+  return Array.from({ length: n }, (_, i) => base + (i < rem ? 1 : 0))
+}
+
+/** Whether a split's shares are the equal split of its total (you are one of the people). */
+export function isEqualSplit(total: number, shares: number[]): boolean {
+  const parts = equalParts(total, shares.length + 1)
+  return shares.every((x) => x === parts[parts.length - 1] || x === parts[0])
+}
+
+/** A changed amount: an equal split is split equally again; for anything else only the amount changes. */
+export function resplit(intent: Intent, amount: number): Intent {
+  if (intent.type !== 'split' || !isEqualSplit(intent.amount, intent.shares.map((x) => x.amount))) return { ...intent, amount }
+  const parts = equalParts(amount, intent.shares.length + 1)
+  // you are parts[0], so any leftover paise stay with you
+  return { ...intent, amount, shares: intent.shares.map((x, i) => ({ ...x, amount: parts[i + 1] })) }
+}
+
+/** "A and B", "A, B and C", in the reply language. */
+export function joinNames(names: string[], lang: Lang): string {
+  if (names.length < 2) return names.join('')
+  const and = { en: ' and ', hi: ' और ', gu: ' અને ' }[lang]
+  return `${names.slice(0, -1).join(', ')}${and}${names[names.length - 1]}`
+}
+
+type ParsedSplit = Extract<ReturnType<typeof parse>, { kind: 'split' }>
+
+/** Records a shared bill: your part as spending, the friends' parts as money they owe you (or yours as money you owe the payer). */
+export function splitBill(ledger: Ledger, r: ParsedSplit, lang: Lang): Turn {
+  const friends: { id: string; share?: number }[] = []
+  for (const x of r.people) {
+    const p = ledger.ensurePerson(x.name)
+    if (!friends.some((f) => f.id === p.id)) friends.push({ id: p.id, share: x.share })
+  }
+  const payer = r.paidBy ? ledger.ensurePerson(r.paidBy) : undefined
+  const given = friends.reduce((s, f) => s + (f.share ?? 0), 0)
+  if (given > r.amount) return { changed: false, messages: [info(t(lang, 'split.tooMuch', { shares: money(given, lang), total: money(r.amount, lang) }))] }
+  // whoever has no share named splits what is left equally, you included; leftover paise go to whoever paid
+  const open = friends.filter((f) => f.share === undefined)
+  const parts = equalParts(r.amount - given, open.length + 1)
+  const payerOpen = payer ? open.findIndex((f) => f.id === payer.id) : -1
+  const order = payerOpen >= 0 ? [open[payerOpen], undefined, ...open.filter((_, i) => i !== payerOpen)] : [undefined, ...open]
+  order.forEach((f, i) => {
+    if (f) f.share = parts[i]
+  })
+  const shares = friends.filter((f) => f.share! > 0).map((f) => ({ personId: f.id, amount: f.share! }))
+  const cat = ledger.categoryAccount(r.category ?? 'other')
+  const base = { type: 'split' as const, amount: r.amount, categoryAccountId: cat.id, shares, date: r.date, memo: r.memo }
+  const intent: Intent = payer
+    ? { ...base, paidBy: payer.id }
+    : { ...base, accountId: resolveAccount(ledger, r.account, () => recentFor(ledger, cat.id) ?? bySubtype(ledger, 'cash')).id }
+  const turn = postWithChecks(ledger, [intent], lang, [])
+  if (!turn.changed) return turn
+  const mine = r.amount - shares.reduce((s, x) => s + x.amount, 0)
+  const vars = { total: money(r.amount, lang), n: friends.length + 1, mine: money(mine, lang), name: payer?.name ?? '' }
+  turn.messages.push(info(t(lang, payer ? 'split.donePaid' : 'split.done', vars)))
+  return turn
+}
+
 // ---------------------------------------------------------------- savings goals
 
 type ParsedGoalNew = Extract<ReturnType<typeof parse>, { kind: 'goal_new' }>
@@ -570,6 +634,11 @@ export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: 
   if (r.kind === 'goal_new') return goalNew(ledger, r, replyLang, today)
   if (r.kind === 'goal_move') return goalMove(ledger, r, replyLang, today)
   if (r.kind === 'goal_list') return goalList(ledger, r.goal, replyLang, today)
+  if (r.kind === 'split_unclear') return { changed: false, messages: [info(t(replyLang, 'split.who'))] }
+  if (r.kind === 'split') {
+    const sp = r
+    return withBudgetAlerts(ledger, replyLang, today, () => splitBill(ledger, sp, replyLang))
+  }
   if (r.kind === 'recurring_unclear') return { changed: false, messages: [info(t(replyLang, 'rec.unclear'))] }
   if (r.kind === 'set_recurring') {
     const rec = r
@@ -581,7 +650,10 @@ export function respond(ledger: Ledger, history: ChatMsg[], text: string, lang: 
 function respondTo(
   ledger: Ledger,
   history: ChatMsg[],
-  r: Exclude<ReturnType<typeof parse>, { kind: 'set_budget' | 'set_recurring' | 'recurring_unclear' | 'remind' | 'set_due' | 'due_list' | 'goal_new' | 'goal_move' | 'goal_list' }>,
+  r: Exclude<
+    ReturnType<typeof parse>,
+    { kind: 'set_budget' | 'set_recurring' | 'recurring_unclear' | 'remind' | 'set_due' | 'due_list' | 'goal_new' | 'goal_move' | 'goal_list' | 'split' | 'split_unclear' }
+  >,
   replyLang: Lang,
   today: string,
 ): Turn {
@@ -598,7 +670,7 @@ function respondTo(
     const live = txn && latestVersion(ledger, txn.id)
     if (!last || !live) return { changed: false, messages: [info(t(replyLang, 'chat.nothingToEdit'))] }
     try {
-      const next = ledger.edit(live.id, { ...intentOf(ledger, live), amount: r.amount })
+      const next = ledger.edit(live.id, resplit({ ...intentOf(ledger, live) }, r.amount))
       last.txnIds = last.txnIds.map((id) => (id === txn.id ? next.id : id))
       return { changed: true, messages: [info(t(replyLang, 'chat.changed', { amount: money(r.amount, replyLang) }))] }
     } catch (e) {
@@ -725,6 +797,11 @@ export function intentOf(ledger: Ledger, t: Txn): Intent {
     case 'repay_in':
     case 'repay_out':
       return { ...base, type: t.type, personId: t.personId!, accountId: money(isMoney).id }
+    case 'split': {
+      const s = t.split!
+      const shared = { ...base, type: 'split' as const, amount: s.total, categoryAccountId: s.categoryAccountId, shares: s.shares.map((x) => ({ ...x })) }
+      return s.paidBy ? { ...shared, paidBy: s.paidBy } : { ...shared, accountId: money(isMoney).id }
+    }
   }
 }
 

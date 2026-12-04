@@ -18,6 +18,11 @@ import {
   DAY_BEFORE,
   DAY_AFTER,
   DAY_TRAILERS,
+  SPLIT_GENERIC,
+  SPLIT_JOIN,
+  SPLIT_ME,
+  SPLIT_PAID,
+  SPLIT_WAYS,
 } from './lexicon'
 import { firstOnOrAfter, type Frequency } from '../ledger/schedule'
 
@@ -80,6 +85,23 @@ export type ParseResult =
   | { kind: 'goal_move'; lang: Lang; goal: string; amount: number; out: boolean; account?: AccountHint; date: string; memo: string }
   /** How goals stand; one goal if named. */
   | { kind: 'goal_list'; lang: Lang; goal?: string }
+  /**
+   * A bill shared with friends. `people` are the friends (not you), each with a share if the message gave one.
+   * `paidBy` is the friend who paid, when it wasn't you.
+   */
+  | {
+      kind: 'split'
+      lang: Lang
+      amount: number
+      date: string
+      category?: string
+      people: { name: string; share?: number }[]
+      paidBy?: string
+      account?: AccountHint
+      memo: string
+    }
+  /** A split without names to put it against. */
+  | { kind: 'split_unclear'; lang: Lang }
   | { kind: 'unknown'; lang: Lang }
 
 export interface ParseContext {
@@ -586,6 +608,153 @@ function parseOne(text: string, ctx: ParseContext, dateOverride?: string): Parse
   return txn({}, { reason: 'what_type', options: ['expense', 'income'] })
 }
 
+// ---------------------------------------------------------------- shared bills
+
+/** Every index where the phrase starts. */
+function findAll(low: string[], phrase: string): number[] {
+  const out: number[] = []
+  const p = phrase.split(' ')
+  outer: for (let i = 0; i + p.length <= low.length; i++) {
+    for (let j = 0; j < p.length; j++) if (low[i + j] !== p[j]) continue outer
+    out.push(i)
+  }
+  return out
+}
+
+const isNum = (w: string | undefined) => !!w && /^\d+(\.\d+)?$/.test(w)
+
+/**
+ * "dinner 2400 split with Ramesh and Suresh", "pizza 900 split with Amit 300 Neha 200",
+ * "Ramesh paid 1200 for movie, split with me", "Ramesh and I split lunch 600",
+ * "खाना 2400 रमेश और सुरेश के साथ बाँटा", "જમણ 2400 રમેશ અને સુરેશ સાથે વહેંચ્યું".
+ */
+function parseSplit(text: string, ctx: ParseContext): ParseResult | undefined {
+  const orig = tokenize(normalise(text))
+  const low = orig.map((t) => t.toLowerCase())
+  const si = findAny(low, WORDS.split)
+  if (si < 0 || text.trim().endsWith('?')) return undefined
+  const lang = detectLang(text)
+  const { date, used: dateUsed } = findDate(low, ctx.today)
+  const used = new Set(dateUsed)
+
+  // people the user already has, wherever they are named
+  const known = new Map<number, { name: string; len: number }>()
+  for (const p of ctx.people)
+    for (const n of [p.name, ...p.aliases]) {
+      const parts = n.toLowerCase().split(/\s+/)
+      for (const i of findAll(low, parts.join(' '))) if (!known.has(i) || known.get(i)!.len < parts.length) known.set(i, { name: p.name, len: parts.length })
+    }
+  const title = (i: number) => orig[i].charAt(0).toUpperCase() + orig[i].slice(1)
+  const isName = (i: number) => {
+    const w = low[i]
+    return w !== undefined && !/\d/.test(w) && w.length > 1 && !isKeyword(w) && !SPLIT_GENERIC.includes(w) && !SPLIT_ME.includes(w) && !SPLIT_JOIN.includes(w)
+  }
+  const isCapital = (i: number) => /^[A-Z][a-z]+$/.test(orig[i] ?? '') && isName(i)
+
+  const people: { name: string; at: number; share?: number; shareAt?: number[] }[] = []
+  const add = (name: string, at: number) => {
+    let p = people.find((x) => x.name.toLowerCase() === name.toLowerCase())
+    if (!p) people.push((p = { name, at }))
+    p.at = Math.min(p.at, at)
+    return p
+  }
+  /** An amount said right after a name is that person's share: "Amit 300". */
+  const shareAfter = (p: { share?: number; shareAt?: number[] }, j: number): number => {
+    if (!isNum(low[j]) || p.share !== undefined) return j
+    const mult = MULTIPLIERS[low[j + 1] ?? '']
+    p.share = Math.round(Number(low[j]) * (mult ?? 1) * 100)
+    p.shareAt = mult ? [j, j + 1] : [j]
+    return j + (mult ? 2 : 1)
+  }
+  const walkForward = (start: number, onlyCapital = false) => {
+    let j = start
+    let last: (typeof people)[number] | undefined
+    while (j < low.length) {
+      const w = low[j]
+      if (known.has(j)) {
+        last = add(known.get(j)!.name, j)
+        j = shareAfter(last, j + known.get(j)!.len)
+      } else if (SPLIT_JOIN.includes(w) || SPLIT_ME.includes(w) || CURRENCY_WORDS.includes(w)) j++
+      else if (SPLIT_GENERIC.includes(w)) j++
+      else if (onlyCapital ? isCapital(j) : isName(j)) {
+        last = add(title(j), j)
+        j = shareAfter(last, j + 1)
+      } else break
+    }
+  }
+  const walkBack = (start: number) => {
+    for (let j = start; j >= 0; j--) {
+      const w = low[j]
+      const k = [...known.entries()].find(([i, v]) => i + v.len - 1 === j)
+      if (k) {
+        add(k[1].name, k[0])
+        j = k[0]
+      } else if (SPLIT_JOIN.includes(w) || SPLIT_ME.includes(w)) continue
+      else if (SPLIT_GENERIC.includes(w)) continue
+      else if (isName(j)) add(title(j), j)
+      else break
+    }
+  }
+  // "split 4 ways", "between 4 people": a count, not an amount
+  for (let i = 0; i < low.length; i++) {
+    if (isNum(low[i]) && (SPLIT_WAYS.includes(low[i + 1] ?? '') || (WORDS.splitWith.includes(low[i - 1] ?? '') && !isNum(low[i + 1] ?? '') && Number(low[i]) <= 30))) used.add(i)
+  }
+  for (const ph of WORDS.splitWith) for (const i of findAll(low, ph)) walkForward(i + ph.split(' ').length)
+  for (const ph of WORDS.splitSaath) for (const i of findAll(low, ph)) walkBack(i - 1)
+  // "Ramesh and I split lunch 600"
+  if (!people.length) walkBack(si - 1)
+  // "dinner 2400 split Ramesh Suresh"
+  if (!people.length) walkForward(si + (WORDS.split.find((p) => find(low, p) === si)?.split(' ').length ?? 1), true)
+  // known people named anywhere else count too
+  for (const [i, v] of known) if (!used.has(i)) add(v.name, i)
+
+  // who paid: "Ramesh paid", "paid by Ramesh", "Ramesh ne"
+  let paidBy: string | undefined
+  let paidAt = low.length
+  const pb = find(low, 'paid by')
+  if (pb >= 0 && (known.has(pb + 2) || isName(pb + 2))) {
+    paidBy = known.get(pb + 2)?.name ?? title(pb + 2)
+    paidAt = pb + 2
+  }
+  for (let i = 0; !paidBy && i < low.length - 1; i++) {
+    if (!SPLIT_PAID.includes(low[i + 1])) continue
+    const k = [...known.entries()].find(([s, v]) => s + v.len - 1 === i)
+    if (k) {
+      paidBy = k[1].name
+      paidAt = k[0]
+    } else if (isName(i) && i < si) {
+      paidBy = title(i)
+      paidAt = i
+    } else if (SPLIT_ME.includes(low[i])) break
+  }
+  if (paidBy) add(paidBy, paidAt)
+  people.sort((a, b) => a.at - b.at)
+
+  // the bill is the first amount that isn't someone's share
+  const shareAt = new Set(people.flatMap((p) => p.shareAt ?? []))
+  let amounts = findAmounts(low, new Set([...used, ...shareAt]))
+  if (!amounts.length && shareAt.size) {
+    // "dinner with Ramesh 2400 split": that number was the bill, not Ramesh's share
+    for (const p of people) delete p.share
+    amounts = findAmounts(low, used)
+  }
+  if (!amounts.length) return undefined
+  if (!people.length) return { kind: 'split_unclear', lang }
+  const found = findCategory(low)
+  const account = findAccounts(low, ctx)[0]?.hint
+  return {
+    kind: 'split',
+    lang,
+    amount: amounts[0],
+    date,
+    category: found && !INCOME_CATEGORIES.has(found) ? found : undefined,
+    people: people.map(({ name, share }) => (share !== undefined ? { name, share } : { name })),
+    ...(paidBy ? { paidBy } : {}),
+    ...(account ? { account } : {}),
+    memo: text.trim(),
+  }
+}
+
 // ---------------------------------------------------------------- repeating entries
 
 /** Finds "every month on the 5th"-style wording. Returns the schedule and the tokens it used. */
@@ -670,6 +839,8 @@ function parseRecurring(text: string, ctx: ParseContext): ParseResult | undefine
 export function parse(text: string, ctx: ParseContext): ParseResult {
   const rec = parseRecurring(text, ctx)
   if (rec) return rec
+  const split = parseSplit(text, ctx)
+  if (split) return split
   const norm = normalise(text)
   const parts = norm.split(/\s+(?:and|aur|और|અને|ane)\s+|[;]|,\s*/iu).filter((p) => p.trim())
   if (parts.length > 1) {

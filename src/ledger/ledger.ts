@@ -300,6 +300,21 @@ export class Ledger {
           { accountId: this.personAccount(intent.personId, 'receivable').id, amount: -amt },
         ]
       }
+      case 'split': {
+        const mine = this.myShare(intent)
+        const lines: Line[] = []
+        if (intent.paidBy) {
+          if (mine === 0) throw new LedgerError('split_nothing', 'Your share is zero, so there is nothing to record')
+          lines.push({ accountId: intent.categoryAccountId, amount: mine })
+          lines.push({ accountId: this.personAccount(intent.paidBy, 'payable').id, amount: -mine })
+          return lines
+        }
+        if (!intent.accountId) throw new LedgerError('no_account', 'Say which account paid the bill')
+        if (mine > 0) lines.push({ accountId: intent.categoryAccountId, amount: mine })
+        for (const sh of intent.shares) lines.push({ accountId: this.personAccount(sh.personId, 'receivable').id, amount: sh.amount })
+        lines.push({ accountId: intent.accountId, amount: -amt })
+        return lines
+      }
       case 'opening': {
         const acc = this.mustAccount(intent.accountId)
         const sign = acc.kind === 'liability' ? -1 : 1
@@ -309,6 +324,30 @@ export class Ledger {
         ]
       }
     }
+  }
+
+  /** Your part of a shared bill: the total less everyone else's shares. Checks the shares make sense. */
+  myShare(intent: Extract<Intent, { type: 'split' }>): Minor {
+    const seen = new Set<string>()
+    let others = 0
+    if (!intent.shares.length) throw new LedgerError('split_nobody', 'Say who you shared the bill with')
+    for (const sh of intent.shares) {
+      if (!this.people.has(sh.personId)) throw new LedgerError('no_person', 'Unknown person')
+      if (seen.has(sh.personId)) throw new LedgerError('split_twice', 'The same person is in the split twice')
+      if (!Number.isInteger(sh.amount) || sh.amount <= 0) throw new LedgerError('bad_amount', 'Each share must be more than zero')
+      seen.add(sh.personId)
+      others += sh.amount
+    }
+    if (intent.paidBy && !this.people.has(intent.paidBy)) throw new LedgerError('no_person', 'Unknown person')
+    if (others > intent.amount) throw new LedgerError('split_too_much', 'The shares add up to more than the bill', { total: intent.amount, shares: others })
+    return intent.amount - others
+  }
+
+  /** Everyone an entry involves: the person on a loan, or the friends on a shared bill. */
+  txnPeople(t: Txn): string[] {
+    if (t.personId) return [t.personId]
+    if (t.split) return t.split.paidBy ? [t.split.paidBy] : t.split.shares.map((s) => s.personId)
+    return []
   }
 
   private mustAccount(id: string): Account {
@@ -345,10 +384,20 @@ export class Ledger {
       createdAt: now(),
       ...(opts.recurringId ? { recurringId: opts.recurringId } : {}),
       ...(opts.receiptId ? { receiptId: opts.receiptId } : {}),
+      ...(intent.type === 'split'
+        ? {
+            split: {
+              total: intent.amount,
+              categoryAccountId: intent.categoryAccountId,
+              shares: intent.shares.map((x) => ({ ...x })),
+              ...(intent.paidBy ? { paidBy: intent.paidBy } : {}),
+            },
+          }
+        : {}),
     }
     this.txns.set(t.id, t)
     this.audit.push({ id: uid(), txnId: t.id, action: opts.supersedes ? 'edit' : 'create', at: t.createdAt })
-    this.clearDueIfSettled(personId)
+    for (const id of this.txnPeople(t)) this.clearDueIfSettled(id)
     return t
   }
 
@@ -360,7 +409,7 @@ export class Ledger {
     let next: Txn | undefined
     try {
       next = this.post(intent, { supersedes: old.id, version: old.version + 1, recurringId: old.recurringId, receiptId: old.receiptId })
-      this.guardPeople([old.personId, next.personId])
+      this.guardPeople([...this.txnPeople(old), ...this.txnPeople(next)])
       return next
     } catch (e) {
       if (next) {
@@ -388,13 +437,13 @@ export class Ledger {
     if (t.status === 'voided') return
     t.status = 'voided'
     try {
-      this.guardPeople([t.personId])
+      this.guardPeople(this.txnPeople(t))
     } catch (e) {
       t.status = 'posted'
       throw e
     }
     this.audit.push({ id: uid(), txnId, action: 'void', at: now() })
-    this.clearDueIfSettled(t.personId)
+    for (const id of this.txnPeople(t)) this.clearDueIfSettled(id)
   }
 
   /** A loan that has repayments against it cannot be removed or shrunk below what was repaid. */
@@ -416,7 +465,7 @@ export class Ledger {
     this.checkInvariants(t.lines)
     t.status = 'posted'
     this.audit.push({ id: uid(), txnId, action: 'restore', at: now() })
-    this.clearDueIfSettled(t.personId)
+    for (const id of this.txnPeople(t)) this.clearDueIfSettled(id)
   }
 
   private mustTxn(id: string): Txn {

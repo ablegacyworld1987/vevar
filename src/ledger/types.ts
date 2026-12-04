@@ -45,6 +45,7 @@ export type TxnType =
   | 'repay_out'
   | 'writeoff'
   | 'opening'
+  | 'split'
 
 /** Debit = positive, credit = negative. Lines of one transaction sum to zero. */
 export interface Line {
@@ -69,6 +70,24 @@ export interface Txn {
   recurringId?: string
   /** Id of a receipt photo in the vault. A photo is an attachment, not money, so it can change without a new version. */
   receiptId?: string
+  /** A bill shared with friends: who shared it and who paid. */
+  split?: SplitInfo
+}
+
+/** One friend's part of a shared bill. Your own part is what is left of the total. */
+export interface SplitShare {
+  personId: string
+  amount: Minor
+}
+
+export interface SplitInfo {
+  /** The whole bill. */
+  total: Minor
+  categoryAccountId: string
+  /** Everyone's share except yours. */
+  shares: SplitShare[]
+  /** Set when a friend paid the bill; otherwise you paid it from one of your accounts. */
+  paidBy?: string
 }
 
 export interface AuditEntry {
@@ -106,6 +125,20 @@ export type Intent =
     }
   | { type: 'writeoff'; amount: Minor; personId: string; date: string; memo?: string }
   | { type: 'opening'; amount: Minor; accountId: string; date: string; memo?: string }
+  /**
+   * A bill shared with friends. `amount` is the whole bill; `shares` are the friends' parts and yours is the rest.
+   * You paid it from `accountId`, or the friend `paidBy` paid it and you now owe them your part.
+   */
+  | {
+      type: 'split'
+      amount: Minor
+      categoryAccountId: string
+      shares: SplitShare[]
+      date: string
+      memo?: string
+      accountId?: string
+      paidBy?: string
+    }
 
 export interface LedgerSnapshot {
   version: 1
