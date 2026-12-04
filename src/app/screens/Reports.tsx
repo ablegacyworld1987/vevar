@@ -3,6 +3,7 @@ import { useApp } from '../state'
 import { categoryName, todayISO } from '../engine'
 import { t } from '../../i18n'
 import { money } from '../format'
+import { MonthReport } from './MonthReport'
 
 type Mode = 'month' | 'year'
 
@@ -24,6 +25,7 @@ export function Reports() {
   const { ledger, lang } = useApp()
   const [mode, setMode] = useState<Mode>('month')
   const [anchor, setAnchor] = useState(todayISO())
+  const [pdf, setPdf] = useState(false)
   const [from, to] = range(anchor, mode)
   const tot = ledger.totals(from, to)
   const cats = [...tot.byCategory.entries()].filter(([id]) => ledger.accounts.get(id)?.kind === 'expense').sort((a, b) => b[1] - a[1])
@@ -76,6 +78,13 @@ export function Reports() {
           <div className="io-out" style={{ flex: Math.max(tot.expense, 1) }} />
         </div>
       </section>
+
+      {mode === 'month' && (
+        <button className="secondary report-btn" onClick={() => setPdf(true)}>
+          📄 {t(lang, 'rep.pdf')}
+        </button>
+      )}
+      {pdf && <MonthReport month={anchor.slice(0, 7)} onClose={() => setPdf(false)} />}
 
       <section className="card">
         <span className="label">{t(lang, 'reports.byCategory')}</span>
