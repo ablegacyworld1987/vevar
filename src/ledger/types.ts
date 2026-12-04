@@ -62,12 +62,14 @@ export interface Txn {
   createdAt: string
   /** Set when the entry was posted by a repeating rule. */
   recurringId?: string
+  /** Id of a receipt photo in the vault. A photo is an attachment, not money, so it can change without a new version. */
+  receiptId?: string
 }
 
 export interface AuditEntry {
   id: string
   txnId: string
-  action: 'create' | 'edit' | 'void' | 'restore'
+  action: 'create' | 'edit' | 'void' | 'restore' | 'receipt'
   at: string
 }
 

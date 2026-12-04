@@ -2,6 +2,8 @@ import Dexie, { type Table } from 'dexie'
 import { Ledger } from '../ledger/ledger'
 import type { LedgerSnapshot } from '../ledger/types'
 import {
+  decryptBytes,
+  encryptBytes,
   decryptJSON,
   deriveKey,
   encryptJSON,
@@ -32,14 +34,26 @@ interface MetaRow {
   value: unknown
 }
 
+/** A receipt photo, encrypted. Kept apart from the records so unlocking never has to decrypt photos. */
+interface ReceiptRow {
+  id: string
+  iv: Uint8Array<ArrayBuffer>
+  data: ArrayBuffer
+}
+
 class VevarDB extends Dexie {
   declare records: Table<RecordRow, string>
   declare meta: Table<MetaRow, string>
+  declare receipts: Table<ReceiptRow, string>
   constructor(name: string) {
     super(name)
     this.version(1).stores({ records: 'id, kind', meta: 'key' })
+    this.version(2).stores({ records: 'id, kind', meta: 'key', receipts: 'id' })
   }
 }
+
+/** Receipt photos are always stored as JPEG (they are shrunk on the phone first). */
+const RECEIPT_TYPE = 'image/jpeg'
 
 interface KeyMeta {
   salt: Uint8Array<ArrayBuffer>
@@ -85,6 +99,8 @@ interface BackupPayload {
   snapshot: LedgerSnapshot
   messages: StoredMessage[]
   settings: Settings
+  /** Receipt photos, decrypted, as base64. Older backups have none. */
+  receipts?: { id: string; data: string }[]
 }
 
 export class Vault {
@@ -238,11 +254,35 @@ export class Vault {
     return ((await this.db.meta.get('lastBackupAt'))?.value as string | undefined) ?? null
   }
 
-  /** An encrypted backup file, protected by its own password. Useless without that password. */
+  // ---------- receipt photos ----------
+
+  /** Encrypts and stores a photo. Returns its id, to put on the entry. */
+  async putReceipt(photo: Blob): Promise<string> {
+    const id = crypto.randomUUID()
+    const w = await encryptBytes(this.mustKey(), await photo.arrayBuffer())
+    await this.db.receipts.put({ id, iv: w.iv, data: w.data })
+    return id
+  }
+
+  async getReceipt(id: string): Promise<Blob | null> {
+    const row = await this.db.receipts.get(id)
+    if (!row) return null
+    return new Blob([await decryptBytes(this.mustKey(), { iv: row.iv, data: row.data })], { type: RECEIPT_TYPE })
+  }
+
+  async deleteReceipt(id: string): Promise<void> {
+    await this.db.receipts.delete(id)
+  }
+
+  /** An encrypted backup file, protected by its own password. Useless without that password. Includes receipt photos. */
   async exportBackup(ledger: Ledger, messages: StoredMessage[], settings: Settings, password: string): Promise<Blob> {
     const salt = randomBytes(16)
     const k = await deriveKey(password, salt, this.iterations)
-    const payload: BackupPayload = { snapshot: ledger.toSnapshot(), messages, settings }
+    const receipts: NonNullable<BackupPayload['receipts']> = []
+    for (const row of await this.db.receipts.toArray()) {
+      receipts.push({ id: row.id, data: toBase64(await decryptBytes(this.mustKey(), { iv: row.iv, data: row.data })) })
+    }
+    const payload: BackupPayload = { snapshot: ledger.toSnapshot(), messages, settings, receipts }
     const w = await encryptJSON(k, payload)
     const file: BackupFile = {
       format: 'vevar-backup',
@@ -277,7 +317,12 @@ export class Vault {
   /** Replaces everything in this book with a backup's contents. */
   async replaceWith(payload: BackupPayload): Promise<Loaded> {
     await this.db.records.clear()
+    await this.db.receipts.clear()
     this.written.clear()
+    for (const r of payload.receipts ?? []) {
+      const w = await encryptBytes(this.mustKey(), fromBase64(r.data).buffer)
+      await this.db.receipts.put({ id: r.id, iv: w.iv, data: w.data })
+    }
     const ledger = Ledger.fromSnapshot(payload.snapshot)
     const settings = { ...DEFAULT_SETTINGS, ...payload.settings }
     await this.save(ledger, payload.messages, settings)

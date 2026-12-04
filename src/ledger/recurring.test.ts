@@ -87,3 +87,19 @@ describe('repeating entries in the ledger', () => {
     expect([...back.recurring.values()]).toEqual([...l.recurring.values()])
   })
 })
+
+describe('receipt photos on entries', () => {
+  it('attaches, carries through edits, and removes', () => {
+    const l = Ledger.create()
+    const cash = [...l.accounts.values()].find((a) => a.subtype === 'cash') as Account
+    const food = l.categoryAccount('food').id
+    const t = l.post({ type: 'expense', amount: 50_000, accountId: cash.id, categoryAccountId: food, date: '2026-12-03' })
+    expect(l.setReceipt(t.id, 'r1')).toBeUndefined()
+    const t2 = l.edit(t.id, { type: 'expense', amount: 60_000, accountId: cash.id, categoryAccountId: food, date: '2026-12-03' })
+    expect(t2.receiptId).toBe('r1')
+    expect(l.setReceipt(t2.id, 'r2')).toBe('r1')
+    expect(l.setReceipt(t2.id, undefined)).toBe('r2')
+    expect('receiptId' in l.txns.get(t2.id)!).toBe(false)
+    expect(l.audit.filter((a) => a.action === 'receipt')).toHaveLength(3)
+  })
+})

@@ -250,7 +250,7 @@ export class Ledger {
     if (sum !== 0) throw new LedgerError('invariant', 'Lines must sum to zero')
   }
 
-  post(intent: Intent, opts: { supersedes?: string; version?: number; recurringId?: string } = {}): Txn {
+  post(intent: Intent, opts: { supersedes?: string; version?: number; recurringId?: string; receiptId?: string } = {}): Txn {
     const lines = this.linesFor(intent)
     this.checkInvariants(lines)
     const personId = 'personId' in intent ? intent.personId : undefined
@@ -266,6 +266,7 @@ export class Ledger {
       personId,
       createdAt: now(),
       ...(opts.recurringId ? { recurringId: opts.recurringId } : {}),
+      ...(opts.receiptId ? { receiptId: opts.receiptId } : {}),
     }
     this.txns.set(t.id, t)
     this.audit.push({ id: uid(), txnId: t.id, action: opts.supersedes ? 'edit' : 'create', at: t.createdAt })
@@ -279,7 +280,7 @@ export class Ledger {
     old.status = 'voided'
     let next: Txn | undefined
     try {
-      next = this.post(intent, { supersedes: old.id, version: old.version + 1, recurringId: old.recurringId })
+      next = this.post(intent, { supersedes: old.id, version: old.version + 1, recurringId: old.recurringId, receiptId: old.receiptId })
       this.guardPeople([old.personId, next.personId])
       return next
     } catch (e) {
@@ -290,6 +291,17 @@ export class Ledger {
       old.status = 'posted'
       throw e
     }
+  }
+
+  /** Attaches a receipt photo to an entry, replaces it, or (with undefined) removes it. Returns the id it replaced. */
+  setReceipt(txnId: string, receiptId: string | undefined): string | undefined {
+    const t = this.mustTxn(txnId)
+    const prev = t.receiptId
+    if (prev === receiptId) return prev
+    if (receiptId) t.receiptId = receiptId
+    else delete t.receiptId
+    this.audit.push({ id: uid(), txnId, action: 'receipt', at: now() })
+    return prev
   }
 
   void(txnId: string): void {

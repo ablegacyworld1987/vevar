@@ -51,6 +51,16 @@ export async function encryptJSON(key: CryptoKey, value: unknown): Promise<Wrapp
   return { iv, data }
 }
 
+export async function encryptBytes(key: CryptoKey, bytes: ArrayBuffer): Promise<Wrapped> {
+  const iv = randomBytes(12)
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes)
+  return { iv, data }
+}
+
+export function decryptBytes(key: CryptoKey, w: Wrapped): Promise<ArrayBuffer> {
+  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: w.iv }, key, w.data)
+}
+
 export async function decryptJSON<T>(key: CryptoKey, w: Wrapped): Promise<T> {
   const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: w.iv }, key, w.data)
   return JSON.parse(dec.decode(plain)) as T

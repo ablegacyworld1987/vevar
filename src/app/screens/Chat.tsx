@@ -5,14 +5,19 @@ import { EXAMPLES, t } from '../../i18n'
 import { money } from '../format'
 import { TxnCard } from '../components/TxnCard'
 import { EditSheet } from '../components/EditSheet'
+import { PhotoPicker } from '../components/Receipt'
+import { shrinkPhoto } from '../photo'
 import { BADGE_ICONS, type BadgeId } from '../badges'
 import { allowCloud, cloudAllowed, listen, voiceMode, voiceSupported, type Listening } from '../voice'
 
 const UNDO_MS = 10_000
 
 export function Chat() {
-  const { ledger, messages, lang, apply } = useApp()
+  const { vault, ledger, messages, lang, apply } = useApp()
   const [text, setText] = useState('')
+  /** A receipt photo picked before typing; it goes on the next entry this chat adds. Kept in memory until then. */
+  const [pending, setPending] = useState<{ blob: Blob; url: string; since: number } | null>(null)
+  const [shrinking, setShrinking] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [, tick] = useState(0)
   const endRef = useRef<HTMLDivElement>(null)
@@ -48,6 +53,43 @@ export function Chat() {
     )
   }
   const stopVoice = () => recRef.current?.stop()
+
+  const pickPhoto = async (file: File) => {
+    setShrinking(true)
+    const blob = await shrinkPhoto(file)
+    setShrinking(false)
+    setPending((old) => {
+      if (old) URL.revokeObjectURL(old.url)
+      return { blob, url: URL.createObjectURL(blob), since: messages.length }
+    })
+  }
+  const dropPhoto = () =>
+    setPending((old) => {
+      if (old) URL.revokeObjectURL(old.url)
+      return null
+    })
+
+  // Attach the waiting photo to the first entry added after the user's next message (directly or after a question).
+  useEffect(() => {
+    if (!pending) return
+    const tail = messages.slice(pending.since)
+    const u = tail.findIndex((m) => m.role === 'user')
+    if (u < 0) return
+    const msg = tail.slice(u).find((m): m is TxnMsg => m.role === 'app' && m.kind === 'txn' && !m.undone && m.txnIds.length > 0)
+    if (!msg) return
+    const { blob, url } = pending
+    setPending(null)
+    URL.revokeObjectURL(url)
+    vault
+      .putReceipt(blob)
+      .then((id) =>
+        apply(() => {
+          ledger.setReceipt(msg.txnIds[0], id)
+          return { changed: true }
+        }),
+      )
+      .catch(() => setVoiceNote(t(lang, 'receipt.failed')))
+  }, [messages, pending, vault, ledger, apply, lang])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
@@ -98,6 +140,15 @@ export function Chat() {
           {listening ? t(lang, 'voice.listening') : voiceNote}
         </p>
       )}
+      {pending && (
+        <div className="receipt-pending" role="status">
+          <img src={pending.url} alt="" />
+          <span>{t(lang, 'receipt.pending')}</span>
+          <button type="button" className="link" onClick={dropPhoto} aria-label={t(lang, 'receipt.discard')}>
+            ✕
+          </button>
+        </div>
+      )}
       <form
         className="composer"
         onSubmit={(e) => {
@@ -105,6 +156,12 @@ export function Chat() {
           send(text)
         }}
       >
+        <PhotoPicker className={`send cam ${pending ? 'ready' : ''}`} label={t(lang, 'receipt.attach')} onPick={(f) => void pickPhoto(f)} disabled={shrinking || listening}>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+            <path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.3l1.4-2h5.6l1.4 2h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-9Z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+            <circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          </svg>
+        </PhotoPicker>
         <input
           value={text}
           onChange={(e) => {
@@ -112,7 +169,7 @@ export function Chat() {
             setVoiceNote('')
           }}
           readOnly={listening}
-          placeholder={t(lang, 'chat.placeholder')}
+          placeholder={t(lang, pending ? 'receipt.prompt' : 'chat.placeholder')}
           aria-label={t(lang, 'chat.placeholder')}
           enterKeyHint="send"
           autoComplete="off"

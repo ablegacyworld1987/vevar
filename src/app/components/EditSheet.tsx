@@ -4,6 +4,7 @@ import { intentOf, latestVersion } from '../engine'
 import { CATEGORY_NAMES, t } from '../../i18n'
 import { money, parseAmount } from '../format'
 import { txnTitle } from './TxnCard'
+import { ReceiptSection } from './Receipt'
 import type { Intent } from '../../ledger/types'
 
 /** Edit or delete one entry. Edits post a new version; the old one stays in the history. */
@@ -132,6 +133,7 @@ export function EditSheet({ txnId, onClose }: { txnId: string; onClose: () => vo
             </label>
           )
         )}
+        <ReceiptSection txnId={txn.id} receiptId={txn.receiptId} />
         {txn.memo && <p className="muted small">“{txn.memo}”</p>}
         <p className="muted small">
           {t(lang, 'edit.note')}

@@ -64,7 +64,14 @@ export function TxnCard({ txn, onClick }: { txn: Txn; onClick?: () => void }) {
         {tone === 'in' ? '↓' : tone === 'neutral' ? '⇄' : '↑'}
       </span>
       <span className="txn-main">
-        <span className="txn-title">{txnTitle(ledger, txn, lang)}</span>
+        <span className="txn-title">
+          {txnTitle(ledger, txn, lang)}
+          {txn.receiptId && (
+            <span className="txn-clip" role="img" aria-label={t(lang, 'receipt.has')} title={t(lang, 'receipt.has')}>
+              {' '}📎
+            </span>
+          )}
+        </span>
         <span className="txn-sub">{sub}</span>
         {notCounted && txn.type !== 'opening' && <span className="txn-note">{t(lang, 'chat.notCounted')}</span>}
       </span>
