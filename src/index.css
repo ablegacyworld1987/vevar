@@ -1467,3 +1467,51 @@ a.link {
   .report-sheet .rep-barcol { display: table-cell; }
   .rep-kpis { grid-template-columns: repeat(4, 1fr); }
 }
+.rep-months {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 120px;
+  padding-bottom: 16px;
+}
+.rep-mcol {
+  flex: 1;
+  height: 100%;
+  position: relative;
+}
+.rep-mbars {
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+}
+.rep-mbar {
+  width: 40%;
+  max-width: 14px;
+  border-radius: 2px 2px 0 0;
+}
+.rep-mbar.in, .rep-legend i.in { background: #7fc8a5; }
+.rep-mbar.out, .rep-legend i.out { background: var(--red); }
+.rep-mcol > span {
+  position: absolute;
+  bottom: -16px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 9px;
+  color: var(--soft);
+}
+.rep-legend {
+  margin: 6px 0 8px;
+  font-size: 10.5px;
+  color: var(--soft);
+}
+.rep-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin: 0 3px 0 8px;
+  vertical-align: -1px;
+}

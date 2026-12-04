@@ -3,7 +3,7 @@ import { useApp } from '../state'
 import { categoryName, todayISO } from '../engine'
 import { t } from '../../i18n'
 import { money } from '../format'
-import { MonthReport } from './MonthReport'
+import { MonthReport, YearReport } from './ReportPdf'
 
 type Mode = 'month' | 'year'
 
@@ -79,12 +79,11 @@ export function Reports() {
         </div>
       </section>
 
-      {mode === 'month' && (
-        <button className="secondary report-btn" onClick={() => setPdf(true)}>
-          📄 {t(lang, 'rep.pdf')}
-        </button>
-      )}
-      {pdf && <MonthReport month={anchor.slice(0, 7)} onClose={() => setPdf(false)} />}
+      <button className="secondary report-btn" onClick={() => setPdf(true)}>
+        📄 {t(lang, mode === 'year' ? 'rep.pdfYear' : 'rep.pdf')}
+      </button>
+      {pdf && mode === 'month' && <MonthReport month={anchor.slice(0, 7)} onClose={() => setPdf(false)} />}
+      {pdf && mode === 'year' && <YearReport year={Number(anchor.slice(0, 4))} onClose={() => setPdf(false)} />}
 
       <section className="card">
         <span className="label">{t(lang, 'reports.byCategory')}</span>
