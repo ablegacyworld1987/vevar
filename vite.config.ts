@@ -32,22 +32,28 @@ export default defineConfig({
     csp,
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'icon-maskable.svg'],
+      includeAssets: ['icon.svg', 'icon-maskable.svg', 'apple-touch-icon.png'],
       manifest: {
+        id: './',
         name: 'Vevar',
         short_name: 'Vevar',
         description: 'Track money by chatting. Private and offline.',
         theme_color: '#059669',
         background_color: '#fafaf9',
         display: 'standalone',
+        orientation: 'portrait',
         start_url: '.',
         scope: '.',
+        categories: ['finance', 'productivity'],
+        // PNGs for phones (Android needs 192 and 512 to install; iOS ignores SVG), SVG for everything else
         icons: [
+          { src: 'icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-          { src: 'icon-maskable.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },
         ],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg}'], navigateFallbackDenylist: [/pay\.html$/] },
+      workbox: { globPatterns: ['**/*.{js,css,html,svg,png}'], navigateFallbackDenylist: [/pay\.html$/] },
     }),
   ],
 })
